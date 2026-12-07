@@ -184,7 +184,6 @@ jobs:
             artifacts/1CBaseManager.exe
             artifacts/1CBaseManager.sha256.txt
             artifacts/INSTRUCTION.md
-            artifacts/ИНСТРУКЦИЯ.md
             artifacts/config.example.json
             artifacts/1CBaseManager-win-x64.zip
           make_latest: true
