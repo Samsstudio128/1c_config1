@@ -1,4 +1,5 @@
 using OneCBaseManager.Config;
+using OneCBaseManager.Models;
 
 namespace OneCBaseManager.Services;
 
