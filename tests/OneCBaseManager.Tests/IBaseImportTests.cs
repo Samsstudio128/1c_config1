@@ -105,3 +105,45 @@ public class IBaseImportTests
         Assert.Equal("1", entry.Extra["OrderInList"]);
     }
 }
+
+public class V8iEmptyConnectTests
+{
+    [Fact]
+    public void EmptySrvrValue_IsRejectedByValidation()
+    {
+        var doc = V8iDocument.Parse("""
+            [Пустая]
+            Connect=Srvr="";Ref="";
+            ID=33333333-3333-3333-3333-333333333333
+            """);
+
+        var entry = Assert.Single(doc.Entries);
+        Assert.Equal(OneCBaseManager.Models.ConnectionMode.Server, entry.Mode);
+        Assert.NotEmpty(entry.Validate());
+    }
+
+    [Fact]
+    public void EmptyFileValue_IsRejectedByValidation()
+    {
+        var doc = V8iDocument.Parse("""
+            [Пустая]
+            Connect=File="";
+            """);
+
+        var entry = Assert.Single(doc.Entries);
+        Assert.Equal(OneCBaseManager.Models.ConnectionMode.File, entry.Mode);
+        Assert.NotEmpty(entry.Validate());
+    }
+
+    [Fact]
+    public void UnsupportedConnect_StaysOther()
+    {
+        var doc = V8iDocument.Parse("""
+            [Веб]
+            Connect=ws=http://server/base
+            """);
+
+        var entry = Assert.Single(doc.Entries);
+        Assert.Equal(OneCBaseManager.Models.ConnectionMode.Other, entry.Mode);
+    }
+}

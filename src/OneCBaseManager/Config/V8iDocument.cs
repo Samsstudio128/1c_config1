@@ -21,9 +21,11 @@ public sealed class V8iDocument
 {
     private static readonly Regex SectionPattern = new(@"^\s*\[(?<name>.+)\]\s*$", RegexOptions.Compiled);
     private static readonly Regex PairPattern = new(@"^\s*(?<key>[A-Za-z0-9_\.]+)\s*=(?<value>.*)$", RegexOptions.Compiled);
-    private static readonly Regex SrvrPattern = new("Srvr\\s*=\\s*\"?(?<v>[^\";]+)\"?", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex RefPattern = new("Ref\\s*=\\s*\"?(?<v>[^\";]+)\"?", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex FilePattern = new("File\\s*=\\s*\"?(?<v>[^\";]+)\"?", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    // Значение может быть пустым (Srvr="";) — такие записи должны дойти до валидации и быть отклонены,
+    // а не превращаться в «прочий тип».
+    private static readonly Regex SrvrPattern = new("Srvr\\s*=\\s*\"?(?<v>[^\";]*)\"?", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex RefPattern = new("Ref\\s*=\\s*\"?(?<v>[^\";]*)\"?", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex FilePattern = new("File\\s*=\\s*\"?(?<v>[^\";]*)\"?", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex IdPattern = new("^(?<v>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$", RegexOptions.Compiled);
 
     /// <summary>Секции файла в исходном порядке.</summary>
