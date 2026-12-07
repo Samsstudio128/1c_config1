@@ -33,6 +33,25 @@ public class PreflightServiceTests
 
         Assert.True(report.CanApply);
         Assert.False(report.HasErrors);
+
+        // В фейковой ФС нет Program Files\1cv8 — это предупреждение, а не ошибка.
+        var platform = Assert.Single(report.Items.Where(i => i.Title == "Платформа 1С"));
+        Assert.Equal(CheckSeverity.Warning, platform.Severity);
+        Assert.Equal(3, report.ExitCode);
+    }
+
+    [Fact]
+    public async Task ValidConfig_WithoutWarnings_ExitCodeZero()
+    {
+        var env = FakeEnvironment.CreateStandard(out var fs);
+        // Создаём «установленную платформу», чтобы убрать единственное предупреждение окружения.
+        fs.EnsureDirectory(@"C:\Program Files\1cv8\8.3.27.1786\bin");
+        fs.WriteAllBytes(@"C:\Program Files\1cv8\8.3.27.1786\bin\1cv8.exe", new byte[] { 1 });
+
+        var report = await Service(fs, env).RunAsync(ConfigWith(ServerBase()));
+
+        Assert.True(report.CanApply);
+        Assert.False(report.HasWarnings);
         Assert.Equal(0, report.ExitCode);
     }
 
@@ -144,6 +163,8 @@ public class UpdateServiceTests
     [InlineData("1.2.0", "1.1.9", 1)]
     [InlineData("1.0.0", "1.0.10", -1)]
     [InlineData("2.0.0", "1.99.99", 1)]
+    [InlineData("1.0.0", "v1.1.0", 1)]
+    [InlineData("1.0.0+42", "1.0.0", 0)]
     public void CompareVersions_Works(string left, string right, int expectedSign)
     {
         Assert.Equal(expectedSign, Math.Sign(UpdateService.CompareVersions(left, right)));
@@ -177,6 +198,7 @@ public class UpdateServiceTests
     public void ParseRelease_BrokenJson_ReturnsNull()
     {
         Assert.Null(UpdateService.ParseRelease("{ это не json", "1.0.0"));
+        Assert.Null(UpdateService.ParseRelease("<html>ошибка прокси</html>", "1.0.0"));
         Assert.Null(UpdateService.ParseRelease(null, "1.0.0"));
         Assert.Null(UpdateService.ParseRelease("{}", "1.0.0"));
     }

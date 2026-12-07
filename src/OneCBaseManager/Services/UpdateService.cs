@@ -58,8 +58,25 @@ public sealed class UpdateService
             return null;
         }
 
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(json);
+        }
+        catch (JsonException)
+        {
+            // Битый ответ (ошибка прокси, HTML вместо JSON) — просто нет обновления.
+            return null;
+        }
+
+        using (document)
+        {
+            return parseReleaseDocument(document.RootElement, currentVersion, repository);
+        }
+    }
+
+    private static UpdateInfo? parseReleaseDocument(JsonElement root, string currentVersion, string? repository)
+    {
         if (root.ValueKind != JsonValueKind.Object)
         {
             return null;
