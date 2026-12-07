@@ -55,7 +55,15 @@ internal sealed class BasesListPanel : Panel
         // Пересчитываем доли при изменении размера списка.
         // Control.Shown есть только у Form, поэтому ловим создание handle (реальный размер
         // уже известен) и последующие изменения размера.
-        list.HandleCreated += (_, _) => fitColumns();
+        list.HandleCreated += (_, _) =>
+        {
+            fitColumns();
+            // Фирменные цвета списка. Выделение берётся из системного Accent —
+            // единственное, что меняется без владельческой отрисовки; фон строк
+            // задаётся через Item.BackColor (жёлтая «зебра» в Refresh).
+            list.BackColor = Theme.CardBack;
+            list.ForeColor = Theme.TextPrimary;
+        };
         list.Resize += (_, _) => fitColumns();
         list.DoubleClick += (_, _) => edit();
         list.KeyDown += (_, e) =>
@@ -127,7 +135,14 @@ internal sealed class BasesListPanel : Panel
 
             if (!entry.Enabled)
             {
-                item.ForeColor = Color.Gray;
+                item.ForeColor = Theme.TextSecondary;
+            }
+
+            // Мягкая жёлтая «зебра»: строки легче читать, цвет — фирменный 1С.
+            item.UseItemStyleForSubItems = true;
+            if (list.Items.Count % 2 == 1)
+            {
+                item.BackColor = Theme.YellowSoft;
             }
 
             list.Items.Add(item);

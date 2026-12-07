@@ -55,7 +55,7 @@ internal sealed class MainForm : Form
         {
             Text = "Менеджер баз 1С",
             Font = new Font("Segoe UI Semibold", 18f),
-            ForeColor = Color.White,
+            ForeColor = Theme.TextOnDark,
             AutoSize = true,
             Location = new Point(22, 14),
         };
@@ -63,7 +63,7 @@ internal sealed class MainForm : Form
         {
             Text = "Подключение информационных баз всем пользователям компьютера или терминального сервера",
             Font = new Font("Segoe UI", 9.75f),
-            ForeColor = Color.FromArgb(255, 224, 224),
+            ForeColor = Theme.SubtitleOnDark,
             // AutoSize несовместим с растягиванием по якорю: ширину задаём в Resize.
             AutoSize = false,
             Height = 24,
@@ -75,7 +75,7 @@ internal sealed class MainForm : Form
         {
             Text = environment.IsElevated ? "✓ права администратора" : "⚠ без прав администратора",
             Font = new Font("Segoe UI Semibold", 9f),
-            ForeColor = Color.White,
+            ForeColor = Theme.TextOnDark,
             BackColor = environment.IsElevated ? Theme.Success : Theme.Warning,
             AutoSize = true,
             Padding = new Padding(10, 5, 10, 5),
@@ -83,6 +83,8 @@ internal sealed class MainForm : Form
         };
         adminLabel.Location = new Point(Width - 230, 26);
         adminLabel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        // Жёлтая полоса по верхнему краю шапки — фирменный акцент 1С.
+        Ui.AccentStripe(header);
         header.Controls.Add(title);
         header.Controls.Add(subtitle);
         header.Controls.Add(adminLabel);
@@ -139,8 +141,9 @@ internal sealed class MainForm : Form
         // В панель НЕ добавляем: невидимая кнопка в FlowLayoutPanel остаётся
         // в раскладке и может перекрывать соседей. Добавим при появлении обновления.
         updateButton.Visible = false;
-        updateButton.BackColor = Color.FromArgb(232, 240, 254);
-        updateButton.ForeColor = Theme.InfoBlue;
+        updateButton.BackColor = Theme.YellowSoft;
+        updateButton.ForeColor = Theme.AccentDark;
+        updateButton.FlatAppearance.BorderColor = Theme.Yellow;
         foreach (var button in new[] { previewButton, settingsButton, configButton, docsButton, checkButton, updateButton })
         {
             button.Margin = new Padding(0, 0, 8, 8);
@@ -252,7 +255,7 @@ internal sealed class MainForm : Form
             ScrollBars = ScrollBars.Vertical,
             BorderStyle = BorderStyle.None,
             Font = Theme.MonoFont,
-            BackColor = Color.FromArgb(250, 250, 250),
+            BackColor = Theme.PageBack,
             ForeColor = Theme.TextPrimary,
             WordWrap = false,
         };

@@ -31,7 +31,7 @@ internal sealed class ApplyResultForm : Form
                 ? "Применение завершилось с ошибками"
                 : dryRun ? "Предпросмотр: что будет изменено" : "Готово: базы подключены",
             Font = new Font("Segoe UI Semibold", 14f),
-            ForeColor = Color.White,
+            ForeColor = Theme.TextOnDark,
             AutoSize = true,
             Location = new Point(20, 12),
         };
@@ -39,19 +39,22 @@ internal sealed class ApplyResultForm : Form
         {
             Text = $"{DateTime.Now:dd.MM.yyyy HH:mm}  •  {report.Changes.Count} изменённых файлов  •  {report.Warnings.Count} предупреждений",
             Font = new Font("Segoe UI", 9.5f),
-            ForeColor = Color.White,
+            ForeColor = Theme.TextOnDark,
             AutoSize = true,
             Location = new Point(22, 46),
         };
         header.Controls.Add(headerText);
         header.Controls.Add(headerSub);
+        // Жёлтый акцент 1С остаётся и на цветной шапке статуса: сама шапка
+        // зелёная/синяя/красная по смыслу, но стиль окна узнаваем.
+        Ui.AccentStripe(header);
         Controls.Add(header);
 
         var tabs = new TabControl { Dock = DockStyle.Fill, Font = Theme.BaseFont, Padding = new Point(14, 6) };
         Controls.Add(tabs);
 
         // Изменения файлов
-        var changesTab = new TabPage("Изменённые файлы") { BackColor = Color.White };
+        var changesTab = new TabPage("Изменённые файлы") { BackColor = Theme.CardBack };
         var tree = new TreeView
         {
             Dock = DockStyle.Fill,
@@ -87,7 +90,7 @@ internal sealed class ApplyResultForm : Form
         var messages = new List<string>();
         messages.AddRange(report.Errors.Select(e => "[ОШИБКА] " + e));
         messages.AddRange(report.Warnings.Select(w => "[ПРЕДУПРЕЖДЕНИЕ] " + w));
-        var msgTab = new TabPage($"Ошибки и предупреждения ({messages.Count})") { BackColor = Color.White };
+        var msgTab = new TabPage($"Ошибки и предупреждения ({messages.Count})") { BackColor = Theme.CardBack };
         var msgBox = new TextBox
         {
             Dock = DockStyle.Fill,
@@ -96,7 +99,7 @@ internal sealed class ApplyResultForm : Form
             ScrollBars = ScrollBars.Vertical,
             BorderStyle = BorderStyle.None,
             Font = Theme.BaseFont,
-            BackColor = Color.White,
+            BackColor = Theme.CardBack,
             ForeColor = messages.Count == 0 ? Theme.TextSecondary : Theme.Error,
             Text = messages.Count == 0 ? "Ошибок и предупреждений нет." : string.Join(Environment.NewLine, messages),
         };

@@ -43,6 +43,9 @@ internal sealed class SettingsForm : Form
             AutoScroll = true,
             Padding = new Padding(20, 16, 20, 12),
         };
+        // Жёлтый акцент 1С: рисуем на самом layout, т.к. он закрывает клиент формы.
+        // Верхний отступ (16) больше толщины полосы — текст не перекрывается.
+        Ui.AccentStripe(layout);
         Controls.Add(layout);
 
         layout.Controls.Add(Ui.SectionLabel("Общий список баз"));
