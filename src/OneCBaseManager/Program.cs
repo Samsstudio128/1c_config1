@@ -54,7 +54,7 @@ internal static class Program
         try
         {
             var store = new ConfigStore(environment);
-            Application.Run(new MainForm(store, environment, AppVersion.Display));
+            Application.Run(new MainForm(store, environment, AppVersion.Display, options.AutoApply));
             return 0;
         }
         catch (Exception ex)
@@ -203,6 +203,9 @@ internal sealed class CommandLineOptions
 
     public string? ConfigPath { get; private set; }
 
+    /// <summary>--elevated: после перезапуска с UAC сразу применить конфигурацию.</summary>
+    public bool AutoApply { get; private set; }
+
     public static CommandLineOptions Parse(string[] args)
     {
         var options = new CommandLineOptions();
@@ -218,6 +221,9 @@ internal sealed class CommandLineOptions
                 case "--dry-run":
                 case "--dryrun":
                     options.DryRun = true;
+                    break;
+                case "--elevated":
+                    options.AutoApply = true;
                     break;
                 case "--version":
                 case "/version":

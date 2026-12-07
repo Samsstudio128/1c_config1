@@ -4,9 +4,10 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <!-- Программа пишет файлы в %ProgramData% и правит профили пользователей,
-             поэтому требует повышения прав администратора -->
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+        <!-- asInvoker: программа запускается без UAC, просмотр конфигурации доступен всем.
+             Для записи в %ProgramData% и профили пользователей повышение прав предлагается
+             в интерфейсе (кнопка «Применить») или требуется при запуске с --apply. -->
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

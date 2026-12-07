@@ -113,9 +113,14 @@ jobs:
           $psi.UseShellExecute = $false
           $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
           $proc = [System.Diagnostics.Process]::Start($psi)
-          $out = $proc.StandardOutput.ReadToEnd()
-          $proc.WaitForExit(30000) | Out-Null
+          $readTask = $proc.StandardOutput.ReadToEndAsync()
+          if (-not $proc.WaitForExit(30000)) {
+            try { $proc.Kill() } catch {}
+            throw "EXE не завершился за 30 секунд (--version)"
+          }
+          $out = $readTask.GetAwaiter().GetResult()
           Write-Host "stdout: $out"
+          Write-Host "exit: $($proc.ExitCode)"
           if ($proc.ExitCode -ne 0) { throw "EXE завершился с кодом $($proc.ExitCode)" }
           # Формат ответа: «1CBaseManager 1.0.0» — только версия, удобно парсить.
           if ($out -notmatch '(?<v>\d+\.\d+\.\d+)') { throw "EXE не ответил версией: $out" }

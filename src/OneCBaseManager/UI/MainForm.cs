@@ -23,7 +23,7 @@ internal sealed class MainForm : Form
     private readonly ToolTip toolTip = new();
     private readonly TextBox logBox;
 
-    public MainForm(ConfigStore store, IEnvironmentInfo environment, string version = "")
+    public MainForm(ConfigStore store, IEnvironmentInfo environment, string version = "", bool autoApply = false)
     {
         this.store = store;
         this.environment = environment;
@@ -58,12 +58,13 @@ internal sealed class MainForm : Form
         };
         var adminLabel = new Label
         {
-            Text = environment.IsElevated ? "✓ права администратора" : "⚠ нет прав администратора",
+            Text = environment.IsElevated ? "✓ права администратора" : "⚠ без прав администратора",
             Font = new Font("Segoe UI Semibold", 9f),
             ForeColor = Color.White,
             BackColor = environment.IsElevated ? Theme.Success : Theme.Warning,
             AutoSize = true,
             Padding = new Padding(10, 5, 10, 5),
+            Cursor = environment.IsElevated ? Cursors.Default : Cursors.Hand,
         };
         adminLabel.Location = new Point(Width - 230, 26);
         adminLabel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -72,14 +73,19 @@ internal sealed class MainForm : Form
         header.Controls.Add(adminLabel);
         if (!environment.IsElevated)
         {
-            toolTip.SetToolTip(adminLabel, "Программа пишет в %ProgramData% и в профили пользователей — запустите от имени администратора.");
+            toolTip.SetToolTip(adminLabel, "Нажмите, чтобы перезапустить программу с правами администратора (UAC). Нужно для записи в ProgramData и профили пользователей.");
+            adminLabel.Click += (_, _) => restartElevated();
         }
 
         Controls.Add(header);
 
         // Нижняя панель действий
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 70, BackColor = Theme.CardBack, Padding = new Padding(16, 12, 16, 12) };
-        applyButton = Ui.PrimaryButton("  Применить для всех пользователей  ", onClick: (_, _) => apply(dryRun: false));
+        applyButton = Ui.PrimaryButton(
+            environment.IsElevated
+                ? "  Применить для всех пользователей  "
+                : "  🛡 Применить (нужны права администратора)  ",
+            onClick: (_, _) => requestApply());
         applyButton.Font = new Font("Segoe UI Semibold", 10.5f);
         applyButton.AutoSize = true;
         applyButton.Padding = new Padding(18, 9, 18, 9);
@@ -179,6 +185,11 @@ internal sealed class MainForm : Form
         }
 
         FormClosing += (_, e) => saveSilently();
+
+        if (autoApply)
+        {
+            Shown += (_, _) => apply(dryRun: false);
+        }
     }
 
     private AppConfig loadConfig()
@@ -218,6 +229,34 @@ internal sealed class MainForm : Form
         catch (Exception ex)
         {
             log("ОШИБКА сохранения конфигурации: " + ex.Message);
+        }
+    }
+
+    /// <summary>Проверяет права и при необходимости перезапускает программу с UAC, сразу применяя конфигурацию.</summary>
+    private void requestApply()
+    {
+        if (environment.IsElevated)
+        {
+            apply(dryRun: false);
+            return;
+        }
+
+        var answer = MessageBox.Show(this,
+            "Для записи списка баз в %ProgramData% и профили пользователей нужны права администратора.\n\n" +
+            "Перезапустить программу с повышением прав и сразу применить изменения?",
+            "Нужны права администратора", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (answer == DialogResult.Yes && ElevationHelper.TryRestartElevated("--elevated"))
+        {
+            Close();
+        }
+    }
+
+    /// <summary>Перезапуск из значка в шапке.</summary>
+    private void restartElevated()
+    {
+        if (ElevationHelper.TryRestartElevated())
+        {
+            Close();
         }
     }
 
