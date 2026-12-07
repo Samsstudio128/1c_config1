@@ -120,9 +120,7 @@ jobs:
           Copy-Item 'docs/GUIDE.md' 'artifacts/package/INSTRUCTION.md' -ErrorAction SilentlyContinue
           Copy-Item 'docs/GUIDE.md' 'artifacts/package/ИНСТРУКЦИЯ.md' -ErrorAction SilentlyContinue
           Copy-Item 'samples/config.example.json' 'artifacts/package/config.example.json' -ErrorAction SilentlyContinue
-          $hash = (Get-FileHash 'artifacts/package/1CBaseManager.exe' -Algorithm SHA256).Hash
-          "$hash  1CBaseManager.exe" | Out-File -Encoding utf8 'artifacts/package/1CBaseManager.sha256.txt'
-          Write-Host "SHA256: $hash"
+          Write-Host "EXE подготовлен: $((Get-Item 'artifacts/package/1CBaseManager.exe').Length) байт"
 
       - name: Проверка опубликованного EXE (--version)
         shell: pwsh
@@ -161,6 +159,59 @@ jobs:
             exit 1
           }
 
+      - name: Подпись EXE
+        shell: pwsh
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+        run: |
+          $exe = 'artifacts/win-x64/1CBaseManager.exe'
+          if (-not (Test-Path $exe)) { throw "EXE не найден: $exe" }
+          $pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+
+          if ($env:SIGN_PFX_BASE64) {
+            Write-Host "Подпись: сертификат из секрета SIGN_PFX_BASE64"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+            $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signTool) { throw "signtool.exe не найден (Windows SDK)" }
+            & $signTool.FullName sign /f $pfx /p "$env:SIGN_PFX_PASSWORD" /fd SHA256 `
+              /tr http://timestamp.digicert.com /td SHA256 $exe
+            if ($LASTEXITCODE -ne 0) { throw "signtool завершился с кодом $LASTEXITCODE" }
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
+          else {
+            Write-Host "Секрет SIGN_PFX_BASE64 не задан — создаю самоподписанный сертификат для текущей сборки."
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=1CBaseManager, O=1CBaseManager, OU=Build" `
+              -KeyExportPolicy Exportable -KeyUsage DigitalSignature -NotAfter (Get-Date).AddYears(3) `
+              -CertStoreLocation Cert:\CurrentUser\My -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
+            $pwd = ConvertTo-SecureString -String ([guid]::NewGuid().ToString('N')) -Force -AsPlainText
+            Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $pwd | Out-Null
+            $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signTool) { throw "signtool.exe не найден (Windows SDK)" }
+            & $signTool.FullName sign /f $pfx /p $pwd.PasswordText /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe 2>$null
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "Timestamp-сервер недоступен — подписываю без метки времени"
+              & $signTool.FullName sign /f $pfx /p $pwd.PasswordText /fd SHA256 $exe
+            }
+            if ($LASTEXITCODE -ne 0) { throw "Подпись не удалась: код $LASTEXITCODE" }
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
+
+          $sig = Get-AuthenticodeSignature $exe
+          Write-Host "Статус подписи: $($sig.Status); субъект: $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -eq 'NotSigned') { throw "EXE остался без подписи" }
+
+          # Подпись меняет файл — копируем подписанный EXE в пакет и пересчитываем SHA256.
+          Copy-Item $exe 'artifacts/package/1CBaseManager.exe' -Force
+          $hash = (Get-FileHash 'artifacts/package/1CBaseManager.exe' -Algorithm SHA256).Hash
+          "$hash  1CBaseManager.exe" | Out-File -Encoding utf8 'artifacts/package/1CBaseManager.sha256.txt'
+          "Подпись: $($sig.SignerCertificate.Subject)" | Out-File -Encoding utf8 'artifacts/package/SIGNATURE.txt'
+          "Отпечаток: $($sig.SignerCertificate.Thumbprint)" | Out-File -Append -Encoding utf8 'artifacts/package/SIGNATURE.txt'
+          "Статус: $($sig.Status) (самоподписанный сертификат — Windows покажет предупреждение SmartScreen)" | Out-File -Append -Encoding utf8 'artifacts/package/SIGNATURE.txt'
+          Write-Host "SHA256 подписанного EXE: $hash"
+
       - name: Артефакты сборки
         uses: actions/upload-artifact@v5
         with:
@@ -170,6 +221,7 @@ jobs:
             artifacts/package/1CBaseManager.sha256.txt
             artifacts/package/INSTRUCTION.md
             artifacts/package/ИНСТРУКЦИЯ.md
+            artifacts/package/SIGNATURE.txt
             artifacts/package/config.example.json
           retention-days: 90
           if-no-files-found: error
@@ -184,9 +236,110 @@ jobs:
           - Скачать: вкладка **Actions → эта сборка → Artifacts**, либо Release **latest**
           "@ >> $env:GITHUB_STEP_SUMMARY
 
+  build-x86:
+    name: Сборка win-x86
+    runs-on: windows-latest
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v5
+
+      - name: Установить .NET SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Версия
+        id: version
+        shell: pwsh
+        run: |
+          $version = '1.0.0'
+          if ($env:GITHUB_REF -match '^refs/tags/v(?<v>\d+\.\d+\.\d+)') { $version = $Matches['v'] }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Публикация win-x86
+        shell: pwsh
+        run: |
+          dotnet publish src/OneCBaseManager/OneCBaseManager.csproj `
+            -c Release -r win-x86 --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=none -p:DebugSymbols=false `
+            -p:Version=${{ steps.version.outputs.version }} `
+            -o artifacts/win-x86
+          New-Item -ItemType Directory -Force -Path artifacts/package-x86 | Out-Null
+          Copy-Item 'artifacts/win-x86/1CBaseManager.exe' 'artifacts/package-x86/1CBaseManager.exe'
+          Copy-Item 'docs/GUIDE.md' 'artifacts/package-x86/INSTRUCTION.md' -ErrorAction SilentlyContinue
+
+      - name: Проверка EXE x86 (--version)
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'artifacts/package-x86/1CBaseManager.exe').Path
+          $psi = [System.Diagnostics.ProcessStartInfo]::new($exe, '--version')
+          $psi.RedirectStandardOutput = $true
+          $psi.UseShellExecute = $false
+          $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          $readTask = $proc.StandardOutput.ReadToEndAsync()
+          if (-not $proc.WaitForExit(60000)) { try { $proc.Kill() } catch {}; throw "EXE x86 не завершился" }
+          $out = $readTask.GetAwaiter().GetResult()
+          Write-Host "stdout: [$out]"
+          if ($proc.ExitCode -ne 0) { throw "EXE x86 завершился с кодом $($proc.ExitCode)" }
+          if ($out -notmatch '\d+\.\d+\.\d+') { throw "EXE x86 не ответил версией: $out" }
+
+      - name: Подпись EXE x86
+        shell: pwsh
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+        run: |
+          $exe = (Resolve-Path 'artifacts/package-x86/1CBaseManager.exe').Path
+          $pfx = Join-Path $env:RUNNER_TEMP 'sign-x86.pfx'
+          $password = $env:SIGN_PFX_PASSWORD
+          if ($env:SIGN_PFX_BASE64) {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+            Write-Host "Подпись win-x86: сертификат из секрета"
+          }
+          else {
+            Write-Host "Подпись win-x86: самоподписанный сертификат"
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=1CBaseManager, O=1CBaseManager, OU=Build" `
+              -KeyExportPolicy Exportable -KeyUsage DigitalSignature -NotAfter (Get-Date).AddYears(3) `
+              -CertStoreLocation Cert:\CurrentUser\My -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
+            $password = [guid]::NewGuid().ToString('N')
+            $pwd = ConvertTo-SecureString -String $password -Force -AsPlainText
+            Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $pwd | Out-Null
+          }
+          $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signTool) { throw "signtool.exe не найден" }
+          & $signTool.FullName sign /f $pfx /p $password /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe 2>$null
+          if ($LASTEXITCODE -ne 0) { & $signTool.FullName sign /f $pfx /p $password /fd SHA256 $exe }
+          if ($LASTEXITCODE -ne 0) { throw "Подпись win-x86 не удалась" }
+          Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -eq 'NotSigned') { throw "EXE x86 остался без подписи" }
+          Write-Host "Подпись x86: $($sig.Status)"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          "$hash  1CBaseManager.exe (win-x86)" | Out-File -Encoding utf8 'artifacts/package-x86/1CBaseManager.sha256.txt'
+          "Подпись: $($sig.SignerCertificate.Subject)" | Out-File -Encoding utf8 'artifacts/package-x86/SIGNATURE.txt'
+          New-Item -ItemType Directory -Force -Path artifacts/release-x86 | Out-Null
+          Copy-Item 'artifacts/package-x86/*' 'artifacts/release-x86/' -Force
+
+      - name: Артефакт win-x86
+        uses: actions/upload-artifact@v5
+        with:
+          name: 1CBaseManager-win-x86
+          path: |
+            artifacts/package-x86/1CBaseManager.exe
+            artifacts/package-x86/1CBaseManager.sha256.txt
+            artifacts/package-x86/SIGNATURE.txt
+            artifacts/package-x86/INSTRUCTION.md
+          retention-days: 90
+          if-no-files-found: error
+
   release-latest:
     name: Релиз latest
-    needs: build
+    needs: [build, build-x86]
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main' ||
       (github.event_name == 'workflow_dispatch' && inputs.publish_release)
@@ -197,16 +350,30 @@ jobs:
       - name: Получить код
         uses: actions/checkout@v5
 
-      - name: Скачать собранные артефакты
+      - name: Скачать собранные артефакты (x64)
         uses: actions/download-artifact@v5
         with:
           name: 1CBaseManager-win-x64
           path: artifacts
 
+      - name: Скачать собранные артефакты (x86)
+        uses: actions/download-artifact@v5
+        with:
+          name: 1CBaseManager-win-x86
+          path: artifacts/x86
+
+      - name: Подготовить x86-файлы
+        run: |
+          cd artifacts
+          cp x86/1CBaseManager.exe "1CBaseManager-x86.exe"
+          cp x86/1CBaseManager.sha256.txt "1CBaseManager-x86.sha256.txt"
+          cp x86/SIGNATURE.txt "SIGNATURE-x86.txt"
+          ls -la
+
       - name: Собрать zip
         run: |
           cd artifacts
-          zip -9 "1CBaseManager-win-x64.zip" 1CBaseManager.exe 1CBaseManager.sha256.txt INSTRUCTION.md ИНСТРУКЦИЯ.md config.example.json
+          zip -9 "1CBaseManager-win-x64.zip" 1CBaseManager.exe 1CBaseManager.sha256.txt SIGNATURE.txt INSTRUCTION.md ИНСТРУКЦИЯ.md config.example.json
 
       - name: Публикация (тег latest)
         uses: softprops/action-gh-release@v2
@@ -220,6 +387,10 @@ jobs:
           files: |
             artifacts/1CBaseManager.exe
             artifacts/1CBaseManager.sha256.txt
+            artifacts/SIGNATURE.txt
+            artifacts/1CBaseManager-x86.exe
+            artifacts/1CBaseManager-x86.sha256.txt
+            artifacts/SIGNATURE-x86.txt
             artifacts/INSTRUCTION.md
             artifacts/config.example.json
             artifacts/1CBaseManager-win-x64.zip
@@ -227,17 +398,23 @@ jobs:
 
   release-tag:
     name: Релиз по тегу
-    needs: build
+    needs: [build, build-x86]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Скачать собранные артефакты
+      - name: Скачать собранные артефакты (x64)
         uses: actions/download-artifact@v5
         with:
           name: 1CBaseManager-win-x64
           path: artifacts
+
+      - name: Скачать собранные артефакты (x86)
+        uses: actions/download-artifact@v5
+        with:
+          name: 1CBaseManager-win-x86
+          path: artifacts/x86
 
       - name: Публикация релиза
         uses: softprops/action-gh-release@v2
@@ -249,5 +426,9 @@ jobs:
           files: |
             artifacts/1CBaseManager.exe
             artifacts/1CBaseManager.sha256.txt
+            artifacts/SIGNATURE.txt
+            artifacts/1CBaseManager-x86.exe
+            artifacts/1CBaseManager-x86.sha256.txt
+            artifacts/SIGNATURE-x86.txt
             artifacts/INSTRUCTION.md
             artifacts/config.example.json
