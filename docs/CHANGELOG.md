@@ -5,6 +5,22 @@
 
 ---
 
+## 2025-12-07 — v1.2.0 ВЫПУЩЕН (тег `v1.2.0`, релиз на GitHub)
+
+**Автор:** агент Arena.
+
+- PR #7 (фичи v1.2.0) и PR #8/#9 (пост-фиксы тестов и релизной job) смёржены в `main`;
+  main-сборка и релиз `latest` зелёные.
+- Тег `v1.2.0` создан на коммите main; job «Релиз по тегу» успешна.
+- В релизе: `1CBaseManager.exe` (x64), `1CBaseManager-x86.exe`, оба `.sha256.txt`,
+  `SIGNATURE.txt`, `SIGNATURE-x86.txt`, `INSTRUCTION.md`, `config.example.json`,
+  `1CBaseManager-win-x64.zip` — 9 файлов, релиз `latest` идентичен по составу.
+- Порядок выпуска следующей версии: PR в `main` → дождаться зелёного прогона →
+  `gh api repos/Samsstudio128/1c_config1/git/refs -f ref=refs/tags/vX.Y.Z -f sha=<main>`
+  (повторный выпуск: сначала `DELETE` тега, затем создать заново; `PATCH` даёт 422).
+
+---
+
 ## 2025-12-07 — v1.0.0: первая рабочая версия
 
 **Автор:** агент Arena (ветка `arena/8beb4853-1c-config1`).
