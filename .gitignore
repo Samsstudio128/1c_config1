@@ -1,0 +1,13 @@
+# Сборка .NET
+bin/
+obj/
+artifacts/
+publish/
+*.user
+*.suo
+.vs/
+
+# Артефакты и временные файлы
+*.log
+__pycache__/
+*.pyc

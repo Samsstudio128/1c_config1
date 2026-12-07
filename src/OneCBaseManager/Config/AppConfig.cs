@@ -1,0 +1,179 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using OneCBaseManager.Models;
+using OneCBaseManager.Services;
+
+namespace OneCBaseManager.Config;
+
+/// <summary>
+/// Конфигурация программы — единственный источник правды по списку баз.
+/// Хранится как JSON рядом с программой в %ProgramData%\1CBaseManager\config.json,
+/// поэтому один и тот же файл можно разложить на серверы через групповую политику.
+/// </summary>
+public sealed class AppConfig
+{
+    /// <summary>Версия формата конфигурации.</summary>
+    public int Version { get; set; } = 1;
+
+    /// <summary>Список информационных баз для подключения.</summary>
+    public List<InfoBaseEntry> Bases { get; set; } = new();
+
+    /// <summary>
+    /// Имя общего файла списка баз. Кладётся в %ProgramData%\1CBaseManager\1c-lists
+    /// и прописывается в 1CEStart.cfg через параметр CommonInfoBases.
+    /// </summary>
+    public string CommonListFileName { get; set; } = "1CBaseManager.v8i";
+
+    /// <summary>Дописывать список баз в личные ibases.v8i всех пользователей (в дополнение к общему списку).</summary>
+    public bool UpdateUserProfiles { get; set; } = true;
+
+    /// <summary>
+    /// Управлять общим файлом полностью: удалять из него базы, которых нет в конфигурации.
+    /// Если false — общий файл только дополняется.
+    /// </summary>
+    public bool ManageCommonFile { get; set; } = true;
+
+    /// <summary>Делать резервные копии изменяемых файлов (*.bak с меткой времени).</summary>
+    public bool CreateBackups { get; set; } = true;
+
+    /// <summary>Кодировка общего файла списка баз: Utf8 или Utf8Bom.</summary>
+    public string CommonListEncoding { get; set; } = "Utf8Bom";
+
+    /// <summary>Последняя операция применения (для журнала).</summary>
+    public string? LastAppliedUtc { get; set; }
+
+    /// <summary>Проверяет конфигурацию на ошибки: дубли имён, некорректные поля.</summary>
+    public List<string> Validate()
+    {
+        var errors = new List<string>();
+
+        if (string.IsNullOrWhiteSpace(CommonListFileName)
+            || CommonListFileName.IndexOfAny(new[] { '\\', '/', ':', '*', '?', '"', '<', '>', '|' }) >= 0)
+        {
+            errors.Add("Имя общего файла списка баз задано неверно (допустимы буквы, цифры, точка, дефис, подчёркивание).");
+        }
+
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ids = new HashSet<Guid>();
+        for (var i = 0; i < Bases.Count; i++)
+        {
+            var entry = Bases[i];
+            var entryErrors = entry.Validate();
+            foreach (var error in entryErrors)
+            {
+                errors.Add($"База «{(string.IsNullOrWhiteSpace(entry.Name) ? $"№{i + 1}" : entry.Name)}»: {error}.");
+            }
+
+            var key = (entry.Folder ?? string.Empty) + "\\" + entry.Name;
+            if (!names.Add(key))
+            {
+                errors.Add($"База «{entry.Name}» добавлена дважды — имена в списке должны быть уникальны.");
+            }
+
+            if (entry.Id != Guid.Empty && !ids.Add(entry.Id))
+            {
+                errors.Add($"База «{entry.Name}»: ID {entry.Id} уже используется другой базой. Удалите ID в карточке, чтобы он был создан заново.");
+            }
+        }
+
+        var enabled = Bases.Where(b => b.Enabled).ToList();
+        if (enabled.Count == 0)
+        {
+            errors.Add("Нет ни одной включённой базы — подключать нечего.");
+        }
+
+        return errors;
+    }
+
+    /// <summary>Возвращает путь к общему файлу списка баз.</summary>
+    public string GetCommonListPath(IEnvironmentInfo env) =>
+        Path.Combine(env.DataDirectory, "1c-lists", CommonListFileName);
+
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public string ToJson() => JsonSerializer.Serialize(this, Options);
+
+    public static AppConfig FromJson(string json) =>
+        JsonSerializer.Deserialize<AppConfig>(json, Options) ?? throw new InvalidOperationException("Файл конфигурации пуст или повреждён.");
+
+    public static AppConfig Load(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return CreateDefault();
+        }
+
+        var config = FromJson(File.ReadAllText(path));
+        config.Normalize();
+        return config;
+    }
+
+    public void Save(string path)
+    {
+        Normalize();
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        File.WriteAllText(path, ToJson(), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    /// <summary>Приводит данные к аккуратному виду после ручного редактирования JSON.</summary>
+    public void Normalize()
+    {
+        Bases ??= new List<InfoBaseEntry>();
+        CommonListFileName = string.IsNullOrWhiteSpace(CommonListFileName) ? "1CBaseManager.v8i" : CommonListFileName.Trim();
+        if (!CommonListFileName.EndsWith(".v8i", StringComparison.OrdinalIgnoreCase))
+        {
+            CommonListFileName += ".v8i";
+        }
+
+        foreach (var entry in Bases)
+        {
+            entry.Name = (entry.Name ?? string.Empty).Trim();
+            entry.Server = (entry.Server ?? string.Empty).Trim();
+            entry.ServerBaseName = (entry.ServerBaseName ?? string.Empty).Trim();
+            entry.FilePath = PathUtil.Normalize(entry.FilePath ?? string.Empty);
+            entry.Folder = string.IsNullOrWhiteSpace(entry.Folder) ? null : entry.Folder.Trim();
+            entry.Extra = new Dictionary<string, string>(entry.Extra ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>Пустая конфигурация с примером (демонстрационная база).</summary>
+    public static AppConfig CreateDefault()
+    {
+        return new AppConfig
+        {
+            Bases = new List<InfoBaseEntry>
+            {
+                new()
+                {
+                    Name = "Пример: серверная база",
+                    Mode = ConnectionMode.Server,
+                    Server = "srv-1c",
+                    ServerBaseName = "buh",
+                    Comment = "Замените на реальные данные. Название в списке, сервер и имя базы на сервере.",
+                    Enabled = false,
+                },
+                new()
+                {
+                    Name = "Пример: файловая база",
+                    Mode = ConnectionMode.File,
+                    FilePath = @"C:\1C\bases\buh",
+                    Comment = "Для файловой базы указывается путь к каталогу, в котором находится файл 1Cv8.1CD.",
+                    Enabled = false,
+                },
+            },
+        };
+    }
+}
