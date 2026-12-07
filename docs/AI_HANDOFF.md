@@ -17,7 +17,13 @@
 - Документация: `docs/GUIDE.md` (пользователь), `docs/DEVELOPMENT.md` (разработка),
   `docs/CHANGELOG.md` (**каждое изменение**), `README.md` (обзор).
 
-## v1.2.0 (ветка `arena/8beb4853-1c-config1`, PR — см. GitHub)
+## v1.2.0 (ветка `arena/8beb4853-1c-config1`, PR #7)
+
+**Внимание:** GitHub Actions 2025-12-07 19:29–19:42 UTC был в `major_outage` (инцидент 53t083fsgv4t).
+Если видите `startup_failure` без job'ов или вечный `queued` — сначала проверьте
+<https://www.githubstatus.com>, а не YAML. Признаки: `startup_failure` у всех workflow сразу.
+Не редактируйте `build.yml` через `yaml.safe_dump` (превращает `on:` в `true:` и теряет комментарии).
+Проверка синтаксиса: `npx @action-validator/cli .github/workflows/build.yml`.
 
 - `PreflightService`/`PreflightForm`: предпроверка перед применением (ошибки блокируют, предупреждения — нет),
   кнопка «Проверить всё», режимы `--check` / `--no-connectivity`.
