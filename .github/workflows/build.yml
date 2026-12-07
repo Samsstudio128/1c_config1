@@ -41,6 +41,8 @@ jobs:
   build:
     name: Сборка и тесты
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Получить код
         uses: actions/checkout@v5
@@ -357,9 +359,10 @@ jobs:
           tag_name: latest
           name: "Последняя сборка (latest)"
           body: |
-            Автоматическая сборка из ветки main (коммит ${{ github.sha }}).
+            Автоматическая сборка из ветки main (коммит ${{ github.sha }}), версия ${{ needs.build.outputs.version }}.
             Скачайте `1CBaseManager.exe` и запустите от имени администратора.
             Подробности — в `INSTRUCTION.md` (рус.) и `docs/GUIDE.md`.
+            Версия в этом файле может быть новее последнего тега — сверяйте `--version`.
           files: |
             artifacts/1CBaseManager.exe
             artifacts/1CBaseManager.sha256.txt
@@ -370,7 +373,10 @@ jobs:
             artifacts/INSTRUCTION.md
             artifacts/config.example.json
             artifacts/1CBaseManager-win-x64.zip
-          make_latest: true
+          # НЕ ставить make_latest (по умолчанию false): иначе бейдж Latest перехватывает
+          # rolling-сборка, и `/releases/latest` (используется авто-обновлением) начинает
+          # возвращать тег latest без версии — программа считает его 0.0.0 и не видит обновлений.
+          make_latest: false
 
   release-tag:
     name: Релиз по тегу

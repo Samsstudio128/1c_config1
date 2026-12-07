@@ -89,6 +89,14 @@ public sealed class UpdateService
         }
 
         var semantic = AppVersion.ToSemantic(tag);
+        if (semantic == "0.0.0")
+        {
+            // Тег без версии (например, rolling-релиз «latest»): он оказался первым в
+            // /releases/latest — значит, версионированный релиз новее нас не существует.
+            // Без этой проверки любой такой релиз навсегда скрывал бы обновления.
+            return null;
+        }
+
         // Текущая версия может прийти как «1CBaseManager 1.0.0’ или «1.0.0+42» — нормализуем.
         var installed = AppVersion.ToSemantic(currentVersion);
         if (CompareVersions(semantic, installed) <= 0)
