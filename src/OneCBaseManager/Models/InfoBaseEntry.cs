@@ -17,6 +17,31 @@ public enum ConnectionMode
 }
 
 /// <summary>
+/// Кому подключается база.
+///
+/// Базы из общего списка (CommonInfoBases в общем 1CEStart.cfg) автоматически видны
+/// всем пользователям компьютера, включая тех, кто появится позже. Базы, включённые
+/// только выбранным пользователям, в общий список не попадают — они дописываются
+/// в личные ibases.v8i этих профилей. Это и позволяет выбрать «только этим», а «все,
+/// включая новых» — это запись в общий список (по умолчанию).
+/// </summary>
+public enum BaseAudience
+{
+    /// <summary>Всем пользователям компьютера, включая новых (общий список + личные настройки).</summary>
+    AllUsers = 0,
+
+    /// <summary>Только перечисленным профилям (их личные ibases.v8i и 1CEStart.cfg).</summary>
+    SelectedUsers = 1,
+
+    /// <summary>
+    /// Только новым пользователям: запись в общий список без правки личных ibases.v8i
+    /// существующих. ВАЖНО: общий список видят и существующие пользователи (так работает 1С),
+    /// поэтому режим подходит, когда личные списки трогать нельзя.
+    /// </summary>
+    NewUsersOnly = 2,
+}
+
+/// <summary>
 /// Описание одной информационной базы 1С.
 /// Именно эти данные попадают в файл списка баз *.v8i:
 /// имя секции, Connect=..., ID=... плюс необязательные ключи.
@@ -56,6 +81,43 @@ public sealed class InfoBaseEntry
 
     /// <summary>Комментарий для администратора. Хранится только в config.json, в v8i не пишется.</summary>
     public string? Comment { get; set; }
+
+    /// <summary>Кому подключать базу: всем (в т. ч. новым), выбранным или только новым.</summary>
+    public BaseAudience Audience { get; set; } = BaseAudience.AllUsers;
+
+    /// <summary>
+    /// Включена ли база для конкретного пользователя (для <see cref="BaseAudience.SelectedUsers"/>).
+    /// Хранит имена профилей Windows без пути: «ivanov», «petrov».
+    /// </summary>
+    public List<string> Users { get; set; } = new();
+
+    /// <summary>База попадает в общий список (видна всем, включая новых пользователей).</summary>
+    [JsonIgnore]
+    public bool IsCommon => Audience is BaseAudience.AllUsers or BaseAudience.NewUsersOnly;
+
+    /// <summary>База должна быть дописана в личные списки выбранных пользователей.</summary>
+    [JsonIgnore]
+    public bool IsPersonal => Audience == BaseAudience.SelectedUsers;
+
+    /// <summary>Понятное описание аудитории для подсказок в интерфейсе.</summary>
+    [JsonIgnore]
+    public string AudienceDisplay => Audience switch
+    {
+        BaseAudience.AllUsers => "Все пользователи (включая новых)",
+        BaseAudience.NewUsersOnly => "Только новые пользователи",
+        _ => Users.Count == 0 ? "Выбранные пользователи (не выбрано ни одного)" : "Выбранные: " + string.Join(", ", Users),
+    };
+
+    /// <summary>Принадлежит ли база пользователю с указанным профилем.</summary>
+    public bool IsVisibleFor(string profileName)
+    {
+        return Audience switch
+        {
+            BaseAudience.AllUsers => true,
+            BaseAudience.NewUsersOnly => false,
+            _ => Users.Any(u => string.Equals(u, profileName, StringComparison.OrdinalIgnoreCase)),
+        };
+    }
 
     [JsonIgnore]
     public string ModeDisplay => Mode switch
@@ -145,6 +207,16 @@ public sealed class InfoBaseEntry
         else if (string.IsNullOrWhiteSpace(RawConnect))
         {
             errors.Add("не задана строка подключения базы");
+        }
+
+        if (Audience == BaseAudience.SelectedUsers && Users.Count == 0)
+        {
+            errors.Add("выбрано «только выбранным пользователям», но не отмечен ни один пользователь");
+        }
+
+        if (Users.Any(u => string.IsNullOrWhiteSpace(u) || u.IndexOfAny(new[] { '\\', '/', ':', '"' }) >= 0))
+        {
+            errors.Add("в списке пользователей есть пустое или недопустимое имя профиля");
         }
 
         return errors;

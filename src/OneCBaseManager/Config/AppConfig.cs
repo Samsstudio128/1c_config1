@@ -146,6 +146,20 @@ public sealed class AppConfig
             entry.FilePath = PathUtil.Normalize(entry.FilePath ?? string.Empty);
             entry.Folder = string.IsNullOrWhiteSpace(entry.Folder) ? null : entry.Folder.Trim();
             entry.Extra = new Dictionary<string, string>(entry.Extra ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
+
+            // Нормализуем аудиторию: имена профилей — без пути и пробелов, без дублей.
+            // Старые config.json (без поля) читаются как «всем пользователям».
+            entry.Users = (entry.Users ?? new List<string>())
+                .Select(u => (u ?? string.Empty).Trim())
+                .Where(u => u.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (entry.Audience == BaseAudience.SelectedUsers && entry.Users.Count == 0)
+            {
+                // Пустой список выбранных — не «никому», а прежнее поведение: всем.
+                entry.Audience = BaseAudience.AllUsers;
+            }
         }
     }
 

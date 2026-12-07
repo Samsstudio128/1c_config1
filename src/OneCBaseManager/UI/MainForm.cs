@@ -218,7 +218,7 @@ internal sealed class MainForm : Form
         configPathLabel.AutoEllipsis = true;
         listHeader.Controls.Add(countLabel, 0, 0);
         listHeader.Controls.Add(configPathLabel, 1, 0);
-        listPanel = new BasesListPanel(config.Bases) { Dock = DockStyle.Fill };
+        listPanel = new BasesListPanel(config.Bases, environment) { Dock = DockStyle.Fill };
         listPanel.Changed += (_, _) => onListChanged();
         listCard.Controls.Add(listPanel);
         listCard.Controls.Add(listHeader);

@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Windows.Forms;
 using OneCBaseManager.Models;
+using OneCBaseManager.Services;
 
 namespace OneCBaseManager.UI;
 
@@ -21,7 +22,29 @@ internal sealed class BaseEditForm : Form
     private readonly TextBox folderBox = Ui.TextBox();
     private readonly TextBox commentBox = Ui.TextBox();
     private readonly TextBox idBox = Ui.TextBox(readOnly: true);
-    private readonly CheckBox enabledCheck = Ui.CheckBox("База включена (подключать всем пользователям)", true);
+    private readonly CheckBox enabledCheck = Ui.CheckBox("База включена", true);
+    private readonly RadioButton allUsersRadio = new() { Text = "Всем пользователям компьютера, включая новых", AutoSize = true, ForeColor = Theme.TextPrimary };
+    private readonly RadioButton selectedUsersRadio = new() { Text = "Только выбранным пользователям", AutoSize = true, ForeColor = Theme.TextPrimary };
+    private readonly CheckedListBox usersList = new()
+    {
+        CheckOnClick = true,
+        Height = 110,
+        IntegralHeight = false,
+        Font = Theme.BaseFont,
+        BorderStyle = BorderStyle.FixedSingle,
+        Dock = DockStyle.Fill,
+        MinimumSize = new Size(0, 110),
+    };
+    private readonly Label usersHint = new()
+    {
+        AutoSize = true,
+        MaximumSize = new Size(500, 0),
+        Font = new Font("Segoe UI", 8.75f),
+        ForeColor = Theme.TextSecondary,
+    };
+    private readonly Button refreshUsersButton;
+    private readonly Panel usersPanel = new() { AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 0), Visible = false };
+    private readonly IEnvironmentInfo? environment;
     private readonly Panel serverPanel;
     private readonly Panel filePanel;
     private readonly Label validationLabel = new()
@@ -34,9 +57,10 @@ internal sealed class BaseEditForm : Form
 
     public InfoBaseEntry? Result { get; private set; }
 
-    public BaseEditForm(InfoBaseEntry? entry)
+    public BaseEditForm(InfoBaseEntry? entry, IEnvironmentInfo? environment = null)
     {
         original = entry;
+        this.environment = environment;
         UiLayout.Prepare(this);
         Text = entry is null ? "Новая информационная база" : "Информационная база";
         Icon = AppIcon.Value;
@@ -47,7 +71,7 @@ internal sealed class BaseEditForm : Form
         ShowInTaskbar = false;
         BackColor = Theme.CardBack;
         Font = Theme.BaseFont;
-        ClientSize = new Size(560, 610);
+        ClientSize = new Size(600, 760);
 
         var layout = new TableLayoutPanel
         {
@@ -134,6 +158,39 @@ internal sealed class BaseEditForm : Form
         layout.Controls.Add(commentBox);
         layout.Controls.Add(spacer(10));
 
+        // Кому подключать базу
+        layout.Controls.Add(fieldLabel("Кому подключать базу *"));
+        var audienceRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2) };
+        allUsersRadio.Checked = true;
+        audienceRow.Controls.Add(allUsersRadio);
+        layout.Controls.Add(audienceRow);
+        layout.Controls.Add(selectedUsersRadio);
+
+        var usersButtons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = false, Margin = new Padding(0, 4, 0, 0) };
+        refreshUsersButton = Ui.Button("Обновить список", onClick: (_, _) => loadUsers());
+        var allOn = Ui.Button("Отметить всех", onClick: (_, _) => setAllUsers(true));
+        var allOff = Ui.Button("Снять всех", onClick: (_, _) => setAllUsers(false));
+        usersButtons.Controls.Add(refreshUsersButton);
+        usersButtons.Controls.Add(allOn);
+        usersButtons.Controls.Add(allOff);
+        var usersStack = new TableLayoutPanel
+        {
+            AutoSize = true,
+            Dock = DockStyle.Top,
+            ColumnCount = 1,
+            Margin = new Padding(0),
+        };
+        usersStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        usersStack.Controls.Add(usersButtons, 0, 0);
+        usersStack.Controls.Add(usersList, 0, 1);
+        usersStack.Controls.Add(usersHint, 0, 2);
+        usersPanel.Controls.Add(usersStack);
+        layout.Controls.Add(usersPanel);
+
+        allUsersRadio.CheckedChanged += (_, _) => updateAudienceState();
+        selectedUsersRadio.CheckedChanged += (_, _) => updateAudienceState();
+
+        layout.Controls.Add(spacer(10));
         layout.Controls.Add(enabledCheck);
 
         // ID
@@ -177,6 +234,8 @@ internal sealed class BaseEditForm : Form
             folderBox.Text = entry.Folder ?? string.Empty;
             commentBox.Text = entry.Comment ?? string.Empty;
             enabledCheck.Checked = entry.Enabled;
+            selectedUsersRadio.Checked = entry.Audience == BaseAudience.SelectedUsers;
+            allUsersRadio.Checked = entry.Audience != BaseAudience.SelectedUsers;
             idBox.Text = entry.Id == Guid.Empty ? "будет создан автоматически" : entry.Id.ToString("D");
         }
 
@@ -189,6 +248,67 @@ internal sealed class BaseEditForm : Form
         filePanel.Visible = isFile;
         serverPanel.Visible = !isFile;
         validationLabel.Text = string.Empty;
+    }
+
+    /// <summary>Показывает список пользователей только для режима «только выбранным».</summary>
+    private void updateAudienceState()
+    {
+        var selected = selectedUsersRadio.Checked;
+        usersPanel.Visible = selected;
+        usersHint.Text = "Пользователи берутся из профилей на этом компьютере (C:\\Users). "
+                         + "База будет дописана в личный список только отмеченным; остальные её не увидят.";
+        if (selected && usersList.Items.Count == 0)
+        {
+            loadUsers();
+        }
+    }
+
+    /// <summary>Заполняет список профилями пользователей компьютера.</summary>
+    private void loadUsers()
+    {
+        var previously = checkedUsers();
+        usersList.BeginUpdate();
+        usersList.Items.Clear();
+        try
+        {
+            var service = new ConfigApplyService(RealFileSystem.Instance, environment ?? new WindowsEnvironmentInfo());
+            var names = service.DiscoverUserProfiles()
+                .Select(Services.PathUtil.GetFileName)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            foreach (var name in names)
+            {
+                var index = usersList.Items.Add(name);
+                if (previously.Contains(name, StringComparer.OrdinalIgnoreCase)
+                    || (original is not null && original.Users.Contains(name, StringComparer.OrdinalIgnoreCase)))
+                {
+                    usersList.SetItemChecked(index, true);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            usersHint.Text = "Не удалось получить список пользователей: " + ex.Message;
+        }
+        finally
+        {
+            usersList.EndUpdate();
+        }
+    }
+
+    private List<string> checkedUsers() =>
+        usersList.CheckedItems.Cast<object>().Select(o => o.ToString() ?? string.Empty)
+            .Where(s => s.Length > 0).ToList();
+
+    private void setAllUsers(bool value)
+    {
+        for (var i = 0; i < usersList.Items.Count; i++)
+        {
+            usersList.SetItemChecked(i, value);
+        }
     }
 
     private void browseFolder()
@@ -217,6 +337,8 @@ internal sealed class BaseEditForm : Form
         entry.Folder = string.IsNullOrWhiteSpace(folderBox.Text) ? null : folderBox.Text.Trim();
         entry.Comment = string.IsNullOrWhiteSpace(commentBox.Text) ? null : commentBox.Text.Trim();
         entry.Enabled = enabledCheck.Checked;
+        entry.Audience = selectedUsersRadio.Checked ? BaseAudience.SelectedUsers : BaseAudience.AllUsers;
+        entry.Users = selectedUsersRadio.Checked ? checkedUsers() : new List<string>();
 
         var errors = entry.Validate();
         if (errors.Count > 0)

@@ -130,6 +130,26 @@ public sealed class PreflightService
             report.Add("Дубли подключения", CheckSeverity.Ok, "Повторов нет.");
         }
 
+        // Кому какие базы достанутся — важная проверка перед применением.
+        var personal = enabled.Where(b => b.Audience == BaseAudience.SelectedUsers).ToList();
+        if (personal.Count > 0)
+        {
+            var total = personal.Sum(b => b.Users.Count);
+            var lines = personal.Select(b => $"«{b.Name}» — {b.Users.Count} польз.: {string.Join(", ", b.Users.Take(3))}"
+                                              + (b.Users.Count > 3 ? "…" : string.Empty));
+            report.Add("Кому подключается",
+                total == 0 ? CheckSeverity.Error : CheckSeverity.Ok,
+                total == 0
+                    ? "Есть персональные базы без выбранных пользователей."
+                    : $"Персональных баз: {personal.Count}. " + string.Join("; ", lines));
+        }
+
+        if (enabled.Any(b => b.IsCommon))
+        {
+            report.Add("Кому подключается", CheckSeverity.Ok,
+                $"Общих баз: {enabled.Count(b => b.IsCommon)} — видны всем пользователям, включая новых.");
+        }
+
         // Базы, у которых совпадает имя в списке.
         var duplicateNames = enabled
             .GroupBy(b => b.Name, StringComparer.OrdinalIgnoreCase)
