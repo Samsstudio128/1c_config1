@@ -17,6 +17,25 @@
 - Документация: `docs/GUIDE.md` (пользователь), `docs/DEVELOPMENT.md` (разработка),
   `docs/CHANGELOG.md` (**каждое изменение**), `README.md` (обзор).
 
+## v1.2.0 (ветка `arena/8beb4853-1c-config1`, PR #7)
+
+**Пост-фикс после первого прогона:** см. запись «починка тестов версий» в CHANGELOG.
+Коротко: `AppVersion.ToSemantic` понимает префикс `1CBaseManager `, `UpdateService.ParseRelease`
+не бросает на не-JSON, текущая версия нормализуется перед сравнением; ожидания в
+`CompareVersions_Works` были неверными (1.0.0 < 1.1.0) — тест правили, не реализацию.
+
+**Внимание:** GitHub Actions 2025-12-07 19:29–19:42 UTC был в `major_outage` (инцидент 53t083fsgv4t).
+Если видите `startup_failure` без job'ов или вечный `queued` — сначала проверьте
+<https://www.githubstatus.com>, а не YAML. Признаки: `startup_failure` у всех workflow сразу.
+Не редактируйте `build.yml` через `yaml.safe_dump` (превращает `on:` в `true:` и теряет комментарии).
+Проверка синтаксиса: `npx @action-validator/cli .github/workflows/build.yml`.
+
+- `PreflightService`/`PreflightForm`: предпроверка перед применением (ошибки блокируют, предупреждения — нет),
+  кнопка «Проверить всё», режимы `--check` / `--no-connectivity`.
+- `UpdateService`/`UpdateForm`: проверка GitHub Releases, кнопка «Обновление» в главном окне.
+- CI: подпись EXE (`signtool`, секреты `SIGN_PFX_BASE64`/`SIGN_PFX_PASSWORD`) + job `build-x86`.
+- SHA256 в релизе считается **после** подписи (подпись меняет файл!) — не переставляйте шаги местами.
+
 ## v1.1.0 — ВЫПУЩЕН (PR #5, тег `v1.1.0`, 2025-12-07)
 
 - Импорт баз из `*.v8i` (`IBaseImportService` + `ImportBasesForm`, кнопка в `BasesListPanel`) и тесты.
@@ -106,10 +125,13 @@
 ## Идеи следующих шагов
 
 - [x] Импорт существующего `ibases.v8i` — сделано в v1.1.0.
+- [x] Предпроверка конфигурации перед применением — v1.2.0.
+- [x] Подпись EXE и проверка обновлений — v1.2.0.
+- [x] Сборка `win-x86` — v1.2.0.
 - [ ] Экспорт конфигурации в PowerShell-скрипт для домена без установки EXE.
 - [ ] Проверка доступности баз через `1cv8.exe CONFIG /CheckModules` (долго, опционально).
-- [ ] Подпись EXE (code signing) для обхода SmartScreen.
-- [ ] Сборка `win-x86` и `win-arm64` в матрице CI.
+- [ ] Настоящий сертификат подписи (секреты `SIGN_PFX_BASE64` / `SIGN_PFX_PASSWORD`) — SmartScreen.
+- [ ] Сборка `win-arm64` в матрице CI.
 - [ ] Локализация интерфейса (ru/en).
 
 ## Как поднять сборку с нуля

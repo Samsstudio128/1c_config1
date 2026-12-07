@@ -12,6 +12,7 @@ namespace OneCBaseManager;
 ///   --apply                     — применить конфигурацию без интерфейса (для GPO/расписания);
 ///   --apply --dry-run           — только показать, что будет изменено;
 ///   --config &lt;path&gt;            — взять конфигурацию из указанного файла;
+///   --check                     — только предпроверка конфигурации;
 ///   --version                   — вывести версию.
 /// Код возврата: 0 — успех, 1 — ошибка конфигурации, 2 — ошибка применения.
 /// </summary>
@@ -45,6 +46,13 @@ internal static class Program
 
         ApplicationConfiguration.Initialize();
         var environment = new WindowsEnvironmentInfo();
+
+        if (options.CheckOnly)
+        {
+            TryAttachConsole();
+            RedirectConsoleToParent();
+            return RunPreflight(options, environment);
+        }
 
         if (options.Apply)
         {
@@ -136,6 +144,38 @@ internal static class Program
         }
     }
 
+    /// <summary>Режим --check: только проверка конфигурации, без записи файлов.</summary>
+    private static int RunPreflight(CommandLineOptions options, IEnvironmentInfo environment)
+    {
+        try
+        {
+            var store = new ConfigStore(environment);
+            var config = string.IsNullOrWhiteSpace(options.ConfigPath)
+                ? store.Load()
+                : AppConfig.Load(options.ConfigPath);
+
+            var service = new PreflightService(RealFileSystem.Instance, environment);
+            var report = service.RunAsync(config, new PreflightOptions
+            {
+                CheckConnectivity = !options.NoConnectivity,
+            }).GetAwaiter().GetResult();
+
+            foreach (var item in report.Items.OrderByDescending(i => i.Severity))
+            {
+                var stream = item.Severity == CheckSeverity.Error ? Console.Error : Console.Out;
+                stream.WriteLine($"{item.Badge} {item.Title}: {item.Message}");
+            }
+
+            Console.WriteLine(report.Summary);
+            return report.ExitCode;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("Критическая ошибка проверки: " + ex);
+            return 2;
+        }
+    }
+
     private static int RunHeadless(CommandLineOptions options, IEnvironmentInfo environment)
     {
         try
@@ -153,6 +193,27 @@ internal static class Program
                     Console.Error.WriteLine("Ошибка конфигурации: " + error);
                 }
 
+                return 1;
+            }
+
+            // Предпроверка перед записью: ошибки блокируют, предупреждения — нет.
+            var preflight = new PreflightService(RealFileSystem.Instance, environment);
+            var preflightReport = preflight.RunAsync(config, new PreflightOptions
+            {
+                CheckConnectivity = !options.NoConnectivity,
+            }).GetAwaiter().GetResult();
+
+            foreach (var item in preflightReport.Items)
+            {
+                if (item.Severity != CheckSeverity.Ok)
+                {
+                    Console.WriteLine($"{item.Badge} {item.Title}: {item.Message}");
+                }
+            }
+
+            if (!preflightReport.CanApply)
+            {
+                Console.Error.WriteLine("Предпроверка не пройдена: " + preflightReport.Summary);
                 return 1;
             }
 
@@ -206,6 +267,12 @@ internal sealed class CommandLineOptions
     /// <summary>--elevated: после перезапуска с UAC сразу применить конфигурацию.</summary>
     public bool AutoApply { get; private set; }
 
+    /// <summary>--check: только предпроверка конфигурации, без применения.</summary>
+    public bool CheckOnly { get; private set; }
+
+    /// <summary>--no-connectivity: не проверять доступность баз по сети.</summary>
+    public bool NoConnectivity { get; private set; }
+
     public static CommandLineOptions Parse(string[] args)
     {
         var options = new CommandLineOptions();
@@ -224,6 +291,13 @@ internal sealed class CommandLineOptions
                     break;
                 case "--elevated":
                     options.AutoApply = true;
+                    break;
+                case "--check":
+                case "/check":
+                    options.CheckOnly = true;
+                    break;
+                case "--no-connectivity":
+                    options.NoConnectivity = true;
                     break;
                 case "--version":
                 case "/version":
@@ -269,11 +343,17 @@ internal sealed class CommandLineOptions
 Использование:
   1CBaseManager.exe                 открыть графический интерфейс
   1CBaseManager.exe --apply         применить config.json (для GPO/RMM/расписания)
+  1CBaseManager.exe --check         проверить конфигурацию и доступность баз (без записи)
+  1CBaseManager.exe --check --no-connectivity   проверка без обращения к сети
   1CBaseManager.exe --apply --dry-run   показать изменения без записи
   1CBaseManager.exe --config <файл>     взять конфигурацию из указанного файла
   1CBaseManager.exe --version      версия
   1CBaseManager.exe --help         эта справка
 
-Коды возврата: 0 — успех, 1 — ошибка конфигурации, 2 — ошибка применения.
+Коды возврата:
+  0 — успех;
+  1 — ошибка конфигурации (или --apply: конфигурация не прошла проверку);
+  2 — ошибка применения;
+  3 — только предупреждения (--check).
 Требуются права администратора: программа пишет в %ProgramData% и профили пользователей.";
 }

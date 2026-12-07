@@ -17,7 +17,7 @@ public sealed class FakeEnvironment : IEnvironmentInfo
 
     public string CurrentUserName => "admin";
 
-    public bool IsElevated => true;
+    public bool IsElevated { get; set; } = true;
 
     public string ExecutablePath1CStart => @"C:\Program Files\1cv8\common\1cestart.exe";
 

@@ -22,6 +22,9 @@ internal sealed class MainForm : Form
     private readonly Button previewButton;
     private readonly ToolTip toolTip = new();
     private readonly TextBox logBox;
+    private readonly UpdateService updateService = new();
+    private readonly Button updateButton;
+    private UpdateInfo? availableUpdate;
 
     public MainForm(ConfigStore store, IEnvironmentInfo environment, string version = "", bool autoApply = false)
     {
@@ -98,6 +101,13 @@ internal sealed class MainForm : Form
         configButton.Location = new Point(570, 14);
         var docsButton = Ui.Button("Инструкция", onClick: (_, _) => openDocs());
         docsButton.Location = new Point(720, 14);
+        var checkButton = Ui.Button("Проверить всё", onClick: (_, _) => showPreflight());
+        checkButton.Location = new Point(850, 14);
+        updateButton = Ui.Button("Обновление", onClick: (_, _) => showUpdate());
+        updateButton.Visible = false;
+        updateButton.Location = new Point(980, 14);
+        updateButton.BackColor = Color.FromArgb(232, 240, 254);
+        updateButton.ForeColor = Theme.InfoBlue;
         statusLabel.Location = new Point(810, 18);
         statusLabel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         statusLabel.Text = environment.IsElevated ? "Готово" : "Запустите от имени администратора";
@@ -107,6 +117,8 @@ internal sealed class MainForm : Form
         bottom.Controls.Add(settingsButton);
         bottom.Controls.Add(configButton);
         bottom.Controls.Add(docsButton);
+        bottom.Controls.Add(checkButton);
+        bottom.Controls.Add(updateButton);
         bottom.Controls.Add(statusLabel);
         bottom.Resize += (_, _) => statusLabel.Left = bottom.Width - statusLabel.Width - 20;
         Controls.Add(bottom);
@@ -190,6 +202,10 @@ internal sealed class MainForm : Form
         {
             Shown += (_, _) => apply(dryRun: false);
         }
+        else
+        {
+            Shown += (_, _) => checkUpdatesQuietly();
+        }
     }
 
     private AppConfig loadConfig()
@@ -271,6 +287,15 @@ internal sealed class MainForm : Form
         }
 
         saveSilently();
+
+        // Предпроверка: конфигурация, окружение, доступность баз.
+        if (!runPreflight())
+        {
+            statusLabel.Text = "Применение отменено: есть ошибки";
+            statusLabel.ForeColor = Theme.Error;
+            return;
+        }
+
         Cursor = Cursors.WaitCursor;
         statusLabel.Text = dryRun ? "Предпросмотр…" : "Применение…";
         statusLabel.ForeColor = Theme.InfoBlue;
@@ -344,6 +369,117 @@ internal sealed class MainForm : Form
         {
             offerRestart1C();
         }
+    }
+
+    /// <summary>
+    /// Запускает предпроверку и показывает отчёт. Возвращает true, если можно применять.
+    /// </summary>
+    private bool runPreflight()
+    {
+        PreflightReport? report = null;
+        var checkConnectivity = true;
+
+        while (true)
+        {
+            report = runPreflightCore(checkConnectivity);
+            using var form = new PreflightForm(report, checkConnectivity);
+            var result = form.ShowDialog(this);
+
+            if (result == DialogResult.Retry)
+            {
+                checkConnectivity = form.RerunWithConnectivity;
+                continue;
+            }
+
+            return form.ContinueRequested;
+        }
+    }
+
+    private PreflightReport runPreflightCore(bool checkConnectivity)
+    {
+        Cursor = Cursors.WaitCursor;
+        statusLabel.Text = "Проверка конфигурации…";
+        statusLabel.ForeColor = Theme.InfoBlue;
+        Application.DoEvents();
+        try
+        {
+            log(checkConnectivity
+                ? "Предпроверка: конфигурация, окружение, доступность баз (это может занять несколько секунд)…"
+                : "Предпроверка: конфигурация и окружение (без проверки доступности)…");
+
+            var service = new PreflightService(RealFileSystem.Instance, environment);
+            var report = service.RunAsync(config, new PreflightOptions { CheckConnectivity = checkConnectivity })
+                .GetAwaiter().GetResult();
+
+            foreach (var item in report.Items)
+            {
+                var line = $"{item.Badge} {item.Title}: {item.Message}";
+                if (item.Severity == CheckSeverity.Error)
+                {
+                    log("ОШИБКА ПРОВЕРКИ: " + line);
+                }
+                else if (item.Severity == CheckSeverity.Warning)
+                {
+                    log("ПРЕДУПРЕЖДЕНИЕ: " + line);
+                }
+            }
+
+            log("Итог проверки: " + report.Summary);
+            return report;
+        }
+        catch (Exception ex)
+        {
+            var failed = new PreflightReport();
+            failed.Add("Предпроверка", CheckSeverity.Error, ex.Message);
+            log("ОШИБКА ПРОВЕРКИ: " + ex.Message);
+            return failed;
+        }
+        finally
+        {
+            Cursor = Cursors.Default;
+        }
+    }
+
+    /// <summary>Кнопка «Проверить всё» — проверка без применения.</summary>
+    private void showPreflight()
+    {
+        var report = runPreflightCore(checkConnectivity: true);
+        using var form = new PreflightForm(report, connectivityChecked: true);
+        form.ShowDialog(this);
+    }
+
+    /// <summary>Проверка обновлений при старте (не блокирует работу).</summary>
+    private async void checkUpdatesQuietly()
+    {
+        try
+        {
+            var info = await updateService.CheckAsync();
+            if (info is null || IsDisposed)
+            {
+                return;
+            }
+
+            availableUpdate = info;
+            log($"{info.Display}: {info.Url}");
+            updateButton.Text = $"Обновление: {info.SemanticVersion}";
+            updateButton.Visible = true;
+            updateButton.ForeColor = Theme.InfoBlue;
+        }
+        catch
+        {
+            // нет сети — не мешаем работе
+        }
+    }
+
+    private void showUpdate()
+    {
+        if (availableUpdate is null)
+        {
+            return;
+        }
+
+        using var form = new UpdateForm(availableUpdate, AppVersion.Display);
+        form.ShowDialog(this);
     }
 
     private void offerRestart1C()
