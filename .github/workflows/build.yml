@@ -115,9 +115,10 @@ jobs:
           $proc = [System.Diagnostics.Process]::Start($psi)
           $out = $proc.StandardOutput.ReadToEnd()
           $proc.WaitForExit(30000) | Out-Null
-          Write-Host $out
+          Write-Host "stdout: $out"
           if ($proc.ExitCode -ne 0) { throw "EXE завершился с кодом $($proc.ExitCode)" }
-          if ($out -notmatch 'версия\s+(?<v>\d+\.\d+\.\d+)') { throw "EXE не ответил версией: $out" }
+          # Формат ответа: «1CBaseManager 1.0.0» — только версия, удобно парсить.
+          if ($out -notmatch '(?<v>\d+\.\d+\.\d+)') { throw "EXE не ответил версией: $out" }
           if ($Matches['v'] -ne '${{ steps.version.outputs.version }}') {
             throw "Версия EXE ($($Matches['v'])) не совпадает с тегом (${{ steps.version.outputs.version }})"
           }

@@ -176,3 +176,26 @@ public class V8iPartialConnectTests
         Assert.NotEmpty(entry.Validate());
     }
 }
+
+public class AppVersionTests
+{
+    [Theory]
+    [InlineData("1.0.0", "1.0.0")]
+    [InlineData("1.0.0+42", "1.0.0")]
+    [InlineData("2.13.7+2025.12.07", "2.13.7")]
+    [InlineData("v3.4.5", "3.4.5")]
+    [InlineData("", "0.0.0")]
+    [InlineData(null, "0.0.0")]
+    [InlineData("неизвестно", "0.0.0")]
+    public void ToSemantic_ExtractsMajorMinorPatch(string? raw, string expected)
+    {
+        Assert.Equal(expected, OneCBaseManager.AppVersion.ToSemantic(raw));
+    }
+
+    [Fact]
+    public void CliLine_IsParseable()
+    {
+        var line = OneCBaseManager.AppVersion.CliLine;
+        Assert.Matches(@"^1CBaseManager \d+\.\d+\.\d+$", line);
+    }
+}
