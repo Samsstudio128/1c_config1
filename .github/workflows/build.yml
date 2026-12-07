@@ -117,6 +117,7 @@ jobs:
             -o $out
           New-Item -ItemType Directory -Force -Path artifacts/package | Out-Null
           Copy-Item "$out/1CBaseManager.exe" 'artifacts/package/1CBaseManager.exe'
+          Copy-Item 'docs/GUIDE.md' 'artifacts/package/INSTRUCTION.md' -ErrorAction SilentlyContinue
           Copy-Item 'docs/GUIDE.md' 'artifacts/package/ИНСТРУКЦИЯ.md' -ErrorAction SilentlyContinue
           Copy-Item 'samples/config.example.json' 'artifacts/package/config.example.json' -ErrorAction SilentlyContinue
           $hash = (Get-FileHash 'artifacts/package/1CBaseManager.exe' -Algorithm SHA256).Hash
@@ -130,6 +131,7 @@ jobs:
           path: |
             artifacts/package/1CBaseManager.exe
             artifacts/package/1CBaseManager.sha256.txt
+            artifacts/package/INSTRUCTION.md
             artifacts/package/ИНСТРУКЦИЯ.md
             artifacts/package/config.example.json
           retention-days: 90
@@ -167,7 +169,7 @@ jobs:
       - name: Собрать zip
         run: |
           cd artifacts
-          zip -9 "1CBaseManager-win-x64.zip" 1CBaseManager.exe 1CBaseManager.sha256.txt ИНСТРУКЦИЯ.md config.example.json
+          zip -9 "1CBaseManager-win-x64.zip" 1CBaseManager.exe 1CBaseManager.sha256.txt INSTRUCTION.md ИНСТРУКЦИЯ.md config.example.json
 
       - name: Публикация (тег latest)
         uses: softprops/action-gh-release@v2
@@ -177,10 +179,11 @@ jobs:
           body: |
             Автоматическая сборка из ветки main (коммит ${{ github.sha }}).
             Скачайте `1CBaseManager.exe` и запустите от имени администратора.
-            Подробности — в `ИНСТРУКЦИЯ.md` и `docs/GUIDE.md`.
+            Подробности — в `INSTRUCTION.md` (рус.) и `docs/GUIDE.md`.
           files: |
             artifacts/1CBaseManager.exe
             artifacts/1CBaseManager.sha256.txt
+            artifacts/INSTRUCTION.md
             artifacts/ИНСТРУКЦИЯ.md
             artifacts/config.example.json
             artifacts/1CBaseManager-win-x64.zip
@@ -210,5 +213,5 @@ jobs:
           files: |
             artifacts/1CBaseManager.exe
             artifacts/1CBaseManager.sha256.txt
-            artifacts/ИНСТРУКЦИЯ.md
+            artifacts/INSTRUCTION.md
             artifacts/config.example.json
