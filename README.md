@@ -18,7 +18,8 @@
 
 - Готовый EXE: раздел **Releases** → тег **`latest`** (`1CBaseManager.exe`).
   Прямая ссылка: <https://github.com/Samsstudio128/1c_config1/releases/tag/latest>
-- Прямая ссылка на файл: <https://github.com/Samsstudio128/1c_config1/releases/latest/download/1CBaseManager.exe>
+- Версия **v1.1.0**: <https://github.com/Samsstudio128/1c_config1/releases/tag/v1.1.0>
+- Прямая ссылка на последнюю сборку: <https://github.com/Samsstudio128/1c_config1/releases/latest/download/1CBaseManager.exe>
 - Или: **Actions** → последняя сборка → артефакт `1CBaseManager-win-x64`.
 
 Запускается обычным двойным щелчком; для применения изменений программа попросит права
