@@ -70,11 +70,13 @@ public sealed class UpdateDownloader
         var hash = Convert.ToHexString(SHA256.HashData(bytes));
         var trusted = false;
 
-        if (!string.IsNullOrWhiteSpace(info.ChecksumUrl))
+        // Контрольная сумма своей разрядности: хеш x64-файла не подходит для x86.
+        var checksumUrl = info.ChecksumUrlFor(is64Bit);
+        if (!string.IsNullOrWhiteSpace(checksumUrl))
         {
             try
             {
-                var text = await fetchText(new Uri(info.ChecksumUrl!), cancellationToken).ConfigureAwait(false);
+                var text = await fetchText(new Uri(checksumUrl!), cancellationToken).ConfigureAwait(false);
                 var expected = parseSha256(text);
                 trusted = expected is not null && expected.Equals(hash, StringComparison.OrdinalIgnoreCase);
             }
@@ -101,9 +103,11 @@ public sealed class UpdateDownloader
             return null;
         }
 
-        foreach (var line in checksumText.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        // PowerShell (Out-File -Encoding utf8 в версии 5.1) пишет файл с BOM, а Trim() его
+        // не убирает: токен получался длиной 65 и проверка на 64 символа всегда проваливалась.
+        foreach (var line in checksumText.TrimStart('\uFEFF').Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
-            var token = line.Trim().Split(' ', '\t')[0].Trim();
+            var token = line.Trim().TrimStart('\uFEFF').Split(' ', '\t')[0].Trim();
             if (token.Length == 64 && token.All(static c => Uri.IsHexDigit(c)))
             {
                 return token.ToUpperInvariant();

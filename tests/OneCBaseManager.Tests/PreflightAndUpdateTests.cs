@@ -258,7 +258,8 @@ public class UpdateDownloadTests
           "assets": [
             { "name": "1CBaseManager.exe", "browser_download_url": "https://example/1CBaseManager.exe" },
             { "name": "1CBaseManager-x86.exe", "browser_download_url": "https://example/1CBaseManager-x86.exe" },
-            { "name": "1CBaseManager.sha256.txt", "browser_download_url": "https://example/sha.txt" }
+            { "name": "1CBaseManager.sha256.txt", "browser_download_url": "https://example/sha.txt" },
+            { "name": "1CBaseManager-x86.sha256.txt", "browser_download_url": "https://example/sha-x86.txt" }
           ]
         }
         """;
@@ -386,5 +387,57 @@ public class UpdateDownloadTests
 
         downloader.DeleteDownloaded(@"C:\App\1CBaseManager-1.5.0.exe");
         Assert.False(fs.FileExists(@"C:\App\1CBaseManager-1.5.0.exe"));
+    }
+    [Fact]
+    public void ChecksumUrlFor_UsesOwnArchitecture()
+    {
+        var info = UpdateService.ParseRelease(ReleaseWithAssets, "1.4.0")!;
+
+        // У x64 и x86 файлов разные хеши: сверять x86-файл с x64-суммой нельзя.
+        Assert.Equal("https://example/sha.txt", info.ChecksumUrlFor(is64Bit: true));
+        Assert.Equal("https://example/sha-x86.txt", info.ChecksumUrlFor(is64Bit: false));
+        Assert.Equal("https://example/sha-x86.txt", info.X86ChecksumUrl);
+    }
+
+    [Fact]
+    public void ParseSha256_HandlesUtf8Bom()
+    {
+        // PowerShell 5.1 (Out-File -Encoding utf8) пишет BOM. Trim() его не удаляет,
+        // и раньше токен получался длиной 65 — проверка хеша проваливалась всегда.
+        const string hash = "A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90";
+
+        Assert.Equal(hash, UpdateDownloader.parseSha256("﻿" + hash + "  1CBaseManager.exe"));
+        Assert.Equal(hash, UpdateDownloader.parseSha256("﻿" + hash));
+    }
+
+    [Fact]
+    public async Task Download_X86_UsesX86Checksum()
+    {
+        var fs = new FakeFileSystem();
+        var payload = new byte[4096];
+        Random.Shared.NextBytes(payload);
+        var expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
+        var requested = new List<string>();
+
+        var downloader = new UpdateDownloader(
+            fs,
+            fetchBytes: (uri, _) =>
+            {
+                requested.Add(uri.ToString());
+                return Task.FromResult<byte[]?>(payload);
+            },
+            fetchText: (uri, _) =>
+            {
+                requested.Add(uri.ToString());
+                return Task.FromResult<string?>("﻿" + expected + "  1CBaseManager.exe");
+            });
+
+        var info = UpdateService.ParseRelease(ReleaseWithAssets, "1.4.0")!;
+        await downloader.DownloadAsync(info, is64Bit: false, @"C:\App");
+
+        // Скачан x86-файл, и контрольная сумма взята тоже x86.
+        Assert.Contains("https://example/1CBaseManager-x86.exe", requested);
+        Assert.Contains("https://example/sha-x86.txt", requested);
+        Assert.DoesNotContain("https://example/sha.txt", requested);
     }
 }
