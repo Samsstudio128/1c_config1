@@ -1,0 +1,250 @@
+using System.Diagnostics;
+using OneCBaseManager.Config;
+using OneCBaseManager.Services;
+using OneCBaseManager.UI;
+
+namespace OneCBaseManager;
+
+/// <summary>
+/// Менеджер баз 1С. Точка входа.
+/// Режимы:
+///   без параметров              — графический интерфейс;
+///   --apply                     — применить конфигурацию без интерфейса (для GPO/расписания);
+///   --apply --dry-run           — только показать, что будет изменено;
+///   --config &lt;path&gt;            — взять конфигурацию из указанного файла;
+///   --version                   — вывести версию.
+/// Код возврата: 0 — успех, 1 — ошибка конфигурации, 2 — ошибка применения.
+/// </summary>
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        var options = CommandLineOptions.Parse(args);
+
+        if (options.Apply || options.ShowVersion || options.ShowHelp)
+        {
+            // WinExe не имеет собственной консоли; при запуске из GPO/RMM вывод не нужен,
+            // но если консоль есть (cmd, PowerShell) — пишем в неё.
+            TryAttachConsole();
+            RedirectConsoleToParent();
+        }
+
+        if (options.ShowVersion)
+        {
+            Console.WriteLine($"Менеджер баз 1С, версия {typeof(Program).Assembly.GetName().Version}");
+            return 0;
+        }
+
+        if (options.ShowHelp)
+        {
+            Console.WriteLine(CommandLineOptions.HelpText);
+            return 0;
+        }
+
+        ApplicationConfiguration.Initialize();
+        var environment = new WindowsEnvironmentInfo();
+
+        if (options.Apply)
+        {
+            return RunHeadless(options, environment);
+        }
+
+        try
+        {
+            var store = new ConfigStore(environment);
+            Application.Run(new MainForm(store, environment));
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Критическая ошибка: " + ex,
+                "Менеджер баз 1С", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool AttachConsole(int processId);
+
+    private const int AttachParentProcess = -1;
+
+    private static void TryAttachConsole()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            if (!AttachConsole(AttachParentProcess))
+            {
+                // Консоли нет — вывод уйдёт в никуда, это нормально для фонового запуска.
+            }
+        }
+        catch
+        {
+            // не критично
+        }
+    }
+
+    /// <summary>
+    /// Направляет Console.* в консоль родительского процесса (cmd/PowerShell).
+    /// Если консоли нет (двойной щелчок по EXE) — вывод просто пропадает, программа продолжает работу.
+    /// </summary>
+    private static void RedirectConsoleToParent()
+    {
+        if (!OperatingSystem.IsWindows() || Console.IsOutputRedirected)
+        {
+            return;
+        }
+
+        try
+        {
+            var stdout = new StreamWriter(Console.OpenStandardOutput(), System.Text.Encoding.UTF8) { AutoFlush = true };
+            var stderr = new StreamWriter(Console.OpenStandardError(), System.Text.Encoding.UTF8) { AutoFlush = true };
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+        }
+        catch
+        {
+            // Консоли нет — это нормально.
+        }
+    }
+
+    private static int RunHeadless(CommandLineOptions options, IEnvironmentInfo environment)
+    {
+        try
+        {
+            var store = new ConfigStore(environment);
+            var config = string.IsNullOrWhiteSpace(options.ConfigPath)
+                ? store.Load()
+                : AppConfig.Load(options.ConfigPath);
+
+            var errors = config.Validate();
+            if (errors.Count > 0)
+            {
+                foreach (var error in errors)
+                {
+                    Console.Error.WriteLine("Ошибка конфигурации: " + error);
+                }
+
+                return 1;
+            }
+
+            var service = new ConfigApplyService(RealFileSystem.Instance, environment);
+            var report = service.Apply(config, options.DryRun);
+
+            foreach (var change in report.Changes)
+            {
+                Console.WriteLine($"{(options.DryRun ? "Будет изменён" : "Изменён")}: {change.Path} — {change.Change}");
+            }
+
+            foreach (var warning in report.Warnings)
+            {
+                Console.WriteLine("Предупреждение: " + warning);
+            }
+
+            foreach (var error in report.Errors)
+            {
+                Console.Error.WriteLine("Ошибка: " + error);
+            }
+
+            if (!options.DryRun)
+            {
+                store.Log("Автоматический режим: " + report.Summary);
+            }
+
+            Console.WriteLine(report.Summary);
+            return report.Success ? 0 : 2;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("Критическая ошибка: " + ex);
+            return 2;
+        }
+    }
+}
+
+/// <summary>Параметры командной строки.</summary>
+internal sealed class CommandLineOptions
+{
+    public bool Apply { get; private set; }
+
+    public bool DryRun { get; private set; }
+
+    public bool ShowVersion { get; private set; }
+
+    public bool ShowHelp { get; private set; }
+
+    public string? ConfigPath { get; private set; }
+
+    public static CommandLineOptions Parse(string[] args)
+    {
+        var options = new CommandLineOptions();
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i].Trim();
+            switch (arg.ToLowerInvariant())
+            {
+                case "--apply":
+                case "/apply":
+                    options.Apply = true;
+                    break;
+                case "--dry-run":
+                case "--dryrun":
+                    options.DryRun = true;
+                    break;
+                case "--version":
+                case "/version":
+                    options.ShowVersion = true;
+                    break;
+                case "--help":
+                case "-h":
+                case "/?":
+                    options.ShowHelp = true;
+                    break;
+                case "--config":
+                case "/config":
+                    if (i + 1 < args.Length)
+                    {
+                        options.ConfigPath = args[++i];
+                    }
+
+                    break;
+                case "-v":
+                    options.ShowVersion = true;
+                    break;
+                default:
+                    if (arg.StartsWith("--config=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        options.ConfigPath = arg["--config=".Length..];
+                    }
+                    else if (arg.StartsWith('-') && arg.Length > 1)
+                    {
+                        // Неизвестный ключ — показываем справку, чтобы не работать «наугад».
+                        Console.Error.WriteLine("Неизвестный параметр: " + arg);
+                        options.ShowHelp = true;
+                    }
+
+                    break;
+            }
+        }
+
+        return options;
+    }
+
+    public const string HelpText = @"Менеджер баз 1С — подключение информационных баз 1С всем пользователям.
+
+Использование:
+  1CBaseManager.exe                 открыть графический интерфейс
+  1CBaseManager.exe --apply         применить config.json (для GPO/RMM/расписания)
+  1CBaseManager.exe --apply --dry-run   показать изменения без записи
+  1CBaseManager.exe --config <файл>     взять конфигурацию из указанного файла
+  1CBaseManager.exe --version      версия
+  1CBaseManager.exe --help         эта справка
+
+Коды возврата: 0 — успех, 1 — ошибка конфигурации, 2 — ошибка применения.
+Требуются права администратора: программа пишет в %ProgramData% и профили пользователей.";
+}

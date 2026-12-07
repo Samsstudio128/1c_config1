@@ -1,0 +1,442 @@
+using OneCBaseManager.Config;
+
+namespace OneCBaseManager.Services;
+
+/// <summary>Что представляет собой изменённый файл.</summary>
+public enum ConfigFileRole
+{
+    /// <summary>Общий список баз, которым управляет программа.</summary>
+    CommonList,
+
+    /// <summary>Общий 1CEStart.cfg для всех пользователей компьютера.</summary>
+    Machine1CEStartCfg,
+
+    /// <summary>Личный список баз пользователя ibases.v8i.</summary>
+    UserIBases,
+
+    /// <summary>Личный 1CEStart.cfg пользователя.</summary>
+    User1CEStartCfg,
+}
+
+/// <summary>Одно изменение файла.</summary>
+public sealed class FileChange
+{
+    public required string Path { get; init; }
+
+    public required ConfigFileRole Role { get; init; }
+
+    /// <summary>Краткое описание изменения (добавлено/обновлено/удалено...).</summary>
+    public required string Change { get; init; }
+
+    /// <summary>Изменение содержимого (для предпросмотра).</summary>
+    public required string Diff { get; init; }
+
+    public string? BackupPath { get; init; }
+
+    public override string ToString() => $"{Path} — {Change}";
+}
+
+/// <summary>Итог одной операции применения.</summary>
+public sealed class ApplyReport
+{
+    public List<FileChange> Changes { get; } = new();
+
+    public List<string> Warnings { get; } = new();
+
+    public List<string> Errors { get; } = new();
+
+    public bool HasChanges => Changes.Count > 0;
+
+    public bool Success => Errors.Count == 0;
+
+    public string Summary
+    {
+        get
+        {
+            if (Errors.Count > 0)
+            {
+                return $"Ошибки: {Errors.Count}";
+            }
+
+            return Changes.Count == 0 ? "Изменений нет" : $"Изменено файлов: {Changes.Count}";
+        }
+    }
+}
+
+/// <summary>
+/// Главный сервис: применяет конфигурацию на компьютер —
+/// 1) пишет общий файл списка баз;
+/// 2) прописывает его в общем 1CEStart.cfg (CommonInfoBases) — все пользователи компьютера;
+/// 3) дописывает базы в личные ibases.v8i пользователей (если включено);
+/// 4) пишет личный 1CEStart.cfg текущего пользователя (для терминальных сессий).
+/// </summary>
+public sealed class ConfigApplyService
+{
+    private readonly IFileSystem fileSystem;
+    private readonly IEnvironmentInfo environment;
+
+    public ConfigApplyService(IFileSystem? fileSystem = null, IEnvironmentInfo? environment = null)
+    {
+        this.fileSystem = fileSystem ?? RealFileSystem.Instance;
+        this.environment = environment ?? new WindowsEnvironmentInfo();
+    }
+
+    /// <summary>Путь к общему файлу списка баз.</summary>
+    public string CommonListPath(AppConfig config) => config.GetCommonListPath(environment);
+
+    /// <summary>Строит план без записи — для предпросмотра в интерфейсе.</summary>
+    public ApplyReport Preview(AppConfig config) => Apply(config, dryRun: true);
+
+    /// <summary>Применяет конфигурацию к компьютеру.</summary>
+    public ApplyReport Apply(AppConfig config, bool dryRun = false)
+    {
+        var report = new ApplyReport();
+        config.Normalize();
+
+        var validationErrors = config.Validate();
+        if (validationErrors.Count > 0)
+        {
+            report.Errors.AddRange(validationErrors);
+            return report;
+        }
+
+        try
+        {
+            applyCommonList(config, report, dryRun);
+            applyMachineStartConfig(config, report, dryRun);
+
+            if (config.UpdateUserProfiles)
+            {
+                foreach (var profile in DiscoverUserProfiles())
+                {
+                    applyUserProfile(config, profile, report, dryRun, isCurrentUser: PathUtil.AreEqual(profile, environment.CurrentUserProfile));
+                }
+            }
+
+            if (!dryRun)
+            {
+                config.LastAppliedUtc = DateTime.UtcNow.ToString("u");
+            }
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            report.Errors.Add("Нет прав на запись. Запустите программу от имени администратора. " + ex.Message);
+        }
+        catch (IOException ex)
+        {
+            report.Errors.Add("Ошибка ввода-вывода: " + ex.Message);
+        }
+
+        return report;
+    }
+
+    /// <summary>Профили пользователей компьютера, в которых есть каталог 1CEStart.</summary>
+    public List<string> DiscoverUserProfiles()
+    {
+        var result = new List<string>();
+        var current = environment.CurrentUserProfile;
+
+        if (!string.IsNullOrWhiteSpace(current) && fileSystem.DirectoryExists(current))
+        {
+            result.Add(current);
+        }
+
+        if (fileSystem.DirectoryExists(environment.UsersRoot))
+        {
+            foreach (var dir in fileSystem.EnumerateDirectories(environment.UsersRoot).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+            {
+                var name = PathUtil.GetFileName(dir);
+                if (name.Equals("Default", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Default User", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("All Users", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Public", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!result.Any(x => PathUtil.AreEqual(x, dir)))
+                {
+                    result.Add(dir);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Путь личного списка баз в профиле.</summary>
+    public string GetUserIBasesPath(string profile)
+    {
+        var appData = PathUtil.Combine(profile, "AppData\\Roaming");
+        // Старые профили (Windows XP/2003): Application Data.
+        if (!fileSystem.DirectoryExists(appData) && fileSystem.DirectoryExists(PathUtil.Combine(profile, "Application Data")))
+        {
+            appData = PathUtil.Combine(profile, "Application Data");
+        }
+
+        return PathUtil.Combine(appData, "1C\\1CEStart\\ibases.v8i");
+    }
+
+    /// <summary>Путь личного 1CEStart.cfg в профиле.</summary>
+    public string GetUserStartCfgPath(string profile)
+    {
+        var appData = PathUtil.Combine(profile, "AppData\\Roaming");
+        if (!fileSystem.DirectoryExists(appData) && fileSystem.DirectoryExists(PathUtil.Combine(profile, "Application Data")))
+        {
+            appData = PathUtil.Combine(profile, "Application Data");
+        }
+
+        return PathUtil.Combine(appData, "1C\\1CEStart\\1CEStart.cfg");
+    }
+
+    private void applyCommonList(AppConfig config, ApplyReport report, bool dryRun)
+    {
+        var path = CommonListPath(config);
+        V8iDocument doc;
+        if (fileSystem.FileExists(path))
+        {
+            doc = V8iDocument.LoadFromBytes(fileSystem.ReadAllBytes(path), path);
+        }
+        else
+        {
+            doc = new V8iDocument { Encoding = parseEncoding(config.CommonListEncoding) };
+        }
+
+        var before = doc.Serialize();
+        var result = doc.ApplyManagedEntries(config.Bases, keepForeignSections: !config.ManageCommonFile);
+        var after = doc.Serialize();
+        if (string.Equals(before, after, StringComparison.Ordinal) && fileSystem.FileExists(path))
+        {
+            return;
+        }
+
+        string? backup = null;
+        if (!dryRun)
+        {
+            backup = createBackup(path, report);
+            doc.Save(fileSystem, path);
+        }
+
+        report.Changes.Add(new FileChange
+        {
+            Path = path,
+            Role = ConfigFileRole.CommonList,
+            Change = "общий список баз: " + result.Summary(),
+            Diff = buildDiff(before, after),
+            BackupPath = backup,
+        });
+    }
+
+    private void applyMachineStartConfig(AppConfig config, ApplyReport report, bool dryRun)
+    {
+        var cfgPath = PathUtil.Combine(environment.ProgramData1CStartDirectory, "1CEStart.cfg");
+        var commonListPath = CommonListPath(config);
+        var cfg = OneCStartConfigFile.Load(fileSystem, cfgPath);
+        var before = cfg.Serialize();
+
+        // Удаляем устаревшие ссылки на наши файлы (например, при смене имени файла списка).
+        cfg.RemoveValuesUnder(OneCStartConfigFile.CommonInfoBasesKey, PathUtil.Combine(environment.DataDirectory, "1c-lists"));
+        cfg.AddValue(OneCStartConfigFile.CommonInfoBasesKey, commonListPath);
+        var after = cfg.Serialize();
+
+        if (string.Equals(before, after, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        string? backup = null;
+        if (!dryRun)
+        {
+            backup = createBackup(cfgPath, report);
+            cfg.Save(fileSystem);
+        }
+
+        report.Changes.Add(new FileChange
+        {
+            Path = cfgPath,
+            Role = ConfigFileRole.Machine1CEStartCfg,
+            Change = $"подключён общий список баз (CommonInfoBases={commonListPath})",
+            Diff = buildDiff(before, after),
+            BackupPath = backup,
+        });
+    }
+
+    private void applyUserProfile(AppConfig config, string profile, ApplyReport report, bool dryRun, bool isCurrentUser)
+    {
+        // 1. Личный список ibases.v8i: добавляем базы, не трогая личные базы пользователя.
+        var v8iPath = GetUserIBasesPath(profile);
+        V8iDocument doc;
+        if (fileSystem.FileExists(v8iPath))
+        {
+            try
+            {
+                doc = V8iDocument.LoadFromBytes(fileSystem.ReadAllBytes(v8iPath), v8iPath);
+            }
+            catch (Exception ex)
+            {
+                report.Warnings.Add($"Не удалось прочитать {v8iPath}: {ex.Message}. Файл пропущен.");
+                return;
+            }
+        }
+        else
+        {
+            doc = new V8iDocument { Encoding = TextEncodingKind.Utf8Bom };
+        }
+
+        var before = doc.Serialize();
+        var merge = config.UpdateUserProfiles
+            ? doc.MergeMissingEntries(config.Bases)
+            : new MergeResult();
+        var after = doc.Serialize();
+
+        if (merge.HasChanges || (!fileSystem.FileExists(v8iPath) && config.Bases.Any(b => b.Enabled)))
+        {
+            string? backup = null;
+            if (!dryRun)
+            {
+                backup = createBackup(v8iPath, report);
+                doc.Save(fileSystem, v8iPath);
+            }
+
+            report.Changes.Add(new FileChange
+            {
+                Path = v8iPath,
+                Role = ConfigFileRole.UserIBases,
+                Change = $"личный список баз: {merge.Summary()}",
+                Diff = buildDiff(before, after),
+                BackupPath = backup,
+            });
+        }
+
+        // 2. Личный 1CEStart.cfg: чтобы список работал и в терминальной сессии пользователя.
+        var userCfgPath = GetUserStartCfgPath(profile);
+        if (PathUtil.AreEqual(profile, environment.CurrentUserProfile))
+        {
+            userCfgPath = PathUtil.Combine(environment.CurrentUserAppData1CStartDirectory, "1CEStart.cfg");
+        }
+
+        var userCfg = OneCStartConfigFile.Load(fileSystem, userCfgPath);
+        var cfgBefore = userCfg.Serialize();
+        var commonListPath = CommonListPath(config);
+
+        // Если общий файл для всех пользователей прописан и доступен, личная настройка не обязательна.
+        // Но она не мешает: 1С объединяет общие и личные значения CommonInfoBases.
+        userCfg.AddValue(OneCStartConfigFile.CommonInfoBasesKey, commonListPath);
+        var cfgAfter = userCfg.Serialize();
+
+        if (!string.Equals(cfgBefore, cfgAfter, StringComparison.Ordinal))
+        {
+            string? backup = null;
+            if (!dryRun)
+            {
+                backup = createBackup(userCfgPath, report);
+                userCfg.Save(fileSystem);
+            }
+
+            report.Changes.Add(new FileChange
+            {
+                Path = userCfgPath,
+                Role = ConfigFileRole.User1CEStartCfg,
+                Change = "личный 1CEStart.cfg: прописан общий список баз",
+                Diff = buildDiff(cfgBefore, cfgAfter),
+                BackupPath = backup,
+            });
+        }
+
+        _ = isCurrentUser;
+    }
+
+    /// <summary>Создаёт резервную копию файла рядом с ним. Возвращает путь к копии.</summary>
+    private string? createBackup(string path, ApplyReport report)
+    {
+        try
+        {
+            if (!fileSystem.FileExists(path))
+            {
+                return null;
+            }
+
+            var backupPath = $"{path}.{DateTime.Now:yyyyMMdd-HHmmss}.bak";
+            var counter = 1;
+            while (fileSystem.FileExists(backupPath))
+            {
+                backupPath = $"{path}.{DateTime.Now:yyyyMMdd-HHmmss}-{counter++}.bak";
+            }
+
+            fileSystem.CopyFile(path, backupPath, overwrite: false);
+            pruneOldBackups(path);
+            return backupPath;
+        }
+        catch (Exception ex)
+        {
+            report.Warnings.Add($"Не удалось создать резервную копию {path}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Оставляет не более 20 последних копий одного файла.</summary>
+    private void pruneOldBackups(string path)
+    {
+        try
+        {
+            var dir = PathUtil.GetDirectoryName(path);
+            if (string.IsNullOrEmpty(dir) || !fileSystem.DirectoryExists(dir))
+            {
+                return;
+            }
+
+            var fileName = PathUtil.GetFileName(path);
+            var backups = fileSystem.EnumerateFiles(dir)
+                .Where(f =>
+                {
+                    var name = PathUtil.GetFileName(f);
+                    return name.StartsWith(fileName + ".", StringComparison.OrdinalIgnoreCase)
+                           && name.EndsWith(".bak", StringComparison.OrdinalIgnoreCase);
+                })
+                .OrderByDescending(f => PathUtil.GetFileName(f), StringComparer.OrdinalIgnoreCase)
+                .Skip(20)
+                .ToList();
+
+            foreach (var backup in backups)
+            {
+                fileSystem.DeleteFile(backup);
+            }
+        }
+        catch
+        {
+            // Чистка старых копий не критична.
+        }
+    }
+
+    private static string buildDiff(string before, string after)
+    {
+        var beforeLines = TextFileFormat.NormalizeNewLines(before).Split('\n');
+        var afterLines = TextFileFormat.NormalizeNewLines(after).Split('\n');
+        var diff = new List<string>();
+
+        foreach (var line in beforeLines)
+        {
+            if (line.Trim().Length > 0 && !afterLines.Contains(line, StringComparer.Ordinal))
+            {
+                diff.Add("- " + line);
+            }
+        }
+
+        foreach (var line in afterLines)
+        {
+            if (line.Trim().Length > 0 && !beforeLines.Contains(line, StringComparer.Ordinal))
+            {
+                diff.Add("+ " + line);
+            }
+        }
+
+        return diff.Count == 0 ? "без изменений" : string.Join(Environment.NewLine, diff);
+    }
+
+    private static TextEncodingKind parseEncoding(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "utf8" or "utf-8" => TextEncodingKind.Utf8NoBom,
+        "utf16" or "utf-16" or "unicode" => TextEncodingKind.Utf16Le,
+        _ => TextEncodingKind.Utf8Bom,
+    };
+}
