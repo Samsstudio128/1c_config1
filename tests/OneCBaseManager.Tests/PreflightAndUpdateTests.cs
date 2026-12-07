@@ -158,12 +158,12 @@ public class UpdateServiceTests
         """;
 
     [Theory]
-    [InlineData("1.0.0", "1.1.0", 1)]
+    [InlineData("1.0.0", "1.1.0", -1)] // 1.0.0 старше 1.1.0
     [InlineData("1.1.0", "1.1.0", 0)]
     [InlineData("1.2.0", "1.1.9", 1)]
     [InlineData("1.0.0", "1.0.10", -1)]
     [InlineData("2.0.0", "1.99.99", 1)]
-    [InlineData("1.0.0", "v1.1.0", 1)]
+    [InlineData("1.0.0", "v1.1.0", -1)]
     [InlineData("1.0.0+42", "1.0.0", 0)]
     public void CompareVersions_Works(string left, string right, int expectedSign)
     {
