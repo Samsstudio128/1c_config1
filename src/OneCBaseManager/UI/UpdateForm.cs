@@ -109,10 +109,10 @@ internal sealed class UpdateForm : Form
         installButton = Ui.PrimaryButton("Скачать и установить", (_, _) => install());
         // Один обработчик на все состояния: «Позже» закрывает окно, «Отмена» прерывает загрузку.
         // Отдельные подписки копились бы с каждым нажатием и работали непредсказуемо.
-        laterButton = Ui.Button("Позже", (_, _) => onLater());
+        laterButton = Ui.Button("Позже", onClick: (_, _) => onLater());
         buttons.Controls.Add(installButton);
         buttons.Controls.Add(laterButton);
-        buttons.Controls.Add(Ui.Button("Страница релиза", (_, _) => openUrl(info.Url)));
+        buttons.Controls.Add(Ui.Button("Страница релиза", onClick: (_, _) => openUrl(info.Url)));
         layout.Controls.Add(buttons);
 
         AcceptButton = installButton;
