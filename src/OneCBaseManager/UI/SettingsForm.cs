@@ -22,6 +22,7 @@ internal sealed class SettingsForm : Form
     {
         this.config = config;
         this.environment = environment;
+        UiLayout.Prepare(this);
         Text = "Настройки";
         Icon = AppIcon.Value;
         StartPosition = FormStartPosition.CenterParent;

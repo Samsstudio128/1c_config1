@@ -10,6 +10,7 @@ internal sealed class UpdateForm : Form
 {
     public UpdateForm(UpdateInfo info, string currentVersion)
     {
+        UiLayout.Prepare(this);
         Text = "Доступно обновление";
         Icon = AppIcon.Value;
         StartPosition = FormStartPosition.CenterParent;

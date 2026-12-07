@@ -22,6 +22,7 @@ internal sealed class PreflightForm : Form
     public PreflightForm(PreflightReport report, bool connectivityChecked)
     {
         this.report = report;
+        UiLayout.Prepare(this);
         Text = "Проверка конфигурации перед применением";
         Icon = AppIcon.Value;
         StartPosition = FormStartPosition.CenterParent;
@@ -48,14 +49,20 @@ internal sealed class PreflightForm : Form
             AutoSize = true,
             Location = new Point(20, 10),
         });
-        header.Controls.Add(new Label
+        var summaryLabel = new Label
         {
             Text = report.Summary,
             Font = new Font("Segoe UI", 9.5f),
             ForeColor = Color.White,
-            AutoSize = true,
+            AutoSize = false,
+            Height = 24,
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
             Location = new Point(22, 44),
-        });
+            AutoEllipsis = true,
+        };
+        header.Controls.Add(summaryLabel);
+        header.Resize += (_, _) =>
+            summaryLabel.Width = Math.Max(120, header.ClientSize.Width - summaryLabel.Left - 20);
         Controls.Add(header);
 
         var list = new ListView
@@ -72,6 +79,7 @@ internal sealed class PreflightForm : Form
         list.Columns.Add("", 34, HorizontalAlignment.Center);
         list.Columns.Add("Проверка", 210);
         list.Columns.Add("Результат", 600);
+        list.Resize += (_, _) => UiLayout.FitColumns(list, 0.06, 0.28, 0.66);
 
         foreach (var item in report.Items.OrderByDescending(i => i.Severity))
         {

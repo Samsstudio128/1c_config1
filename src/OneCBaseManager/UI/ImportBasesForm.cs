@@ -51,6 +51,7 @@ internal sealed class ImportBasesForm : Form
     public ImportBasesForm(IReadOnlyList<InfoBaseEntry> existing)
     {
         this.existing = existing;
+        UiLayout.Prepare(this);
         Text = "Импорт баз из файла списка (*.v8i)";
         Icon = AppIcon.Value;
         StartPosition = FormStartPosition.CenterParent;
