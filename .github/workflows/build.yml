@@ -102,6 +102,27 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      - name: Проверка опубликованного EXE (--version)
+        shell: pwsh
+        run: |
+          $exe = 'artifacts/win-x64/1CBaseManager.exe'
+          if (-not (Test-Path $exe)) { throw "EXE не найден: $exe" }
+          # WinExe без консоли: забираем stdout через перенаправление процесса (AttachConsole).
+          $psi = [System.Diagnostics.ProcessStartInfo]::new($exe, '--version')
+          $psi.RedirectStandardOutput = $true
+          $psi.UseShellExecute = $false
+          $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          $out = $proc.StandardOutput.ReadToEnd()
+          $proc.WaitForExit(30000) | Out-Null
+          Write-Host $out
+          if ($proc.ExitCode -ne 0) { throw "EXE завершился с кодом $($proc.ExitCode)" }
+          if ($out -notmatch 'версия\s+(?<v>\d+\.\d+\.\d+)') { throw "EXE не ответил версией: $out" }
+          if ($Matches['v'] -ne '${{ steps.version.outputs.version }}') {
+            throw "Версия EXE ($($Matches['v'])) не совпадает с тегом (${{ steps.version.outputs.version }})"
+          }
+          Write-Host "Smoke-проверка EXE пройдена: версия $($Matches['v'])"
+
       - name: Публикация одного EXE (win-x64)
         shell: pwsh
         run: |

@@ -23,13 +23,14 @@ internal sealed class MainForm : Form
     private readonly ToolTip toolTip = new();
     private readonly TextBox logBox;
 
-    public MainForm(ConfigStore store, IEnvironmentInfo environment)
+    public MainForm(ConfigStore store, IEnvironmentInfo environment, string version = "")
     {
         this.store = store;
         this.environment = environment;
         config = loadConfig();
 
-        Text = "Менеджер баз 1С — подключение баз всем пользователям";
+        Text = "Менеджер баз 1С — подключение баз всем пользователям"
+               + (string.IsNullOrWhiteSpace(version) ? string.Empty : $"  (v{version})");
         Icon = AppIcon.Value;
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(1024, 660);
@@ -160,7 +161,11 @@ internal sealed class MainForm : Form
         updateCounters();
         log($"Конфигурация: {store.ConfigPath}");
         log(environment.IsElevated ? "Права администратора: есть." : "ВНИМАНИЕ: нет прав администратора. Запись в %ProgramData% может быть недоступна.");
-        log("Готово к работе. Добавьте базы и нажмите «Применить для всех пользователей».");
+        log("Готово к работе. Добавьте базы (или «Импорт из файла») и нажмите «Применить для всех пользователей».");
+        if (!string.IsNullOrWhiteSpace(version))
+        {
+            log("Версия программы: " + version);
+        }
         try
         {
             var platforms = Discovery.OneCPlatformDiscovery.Discover(RealFileSystem.Instance, environment);

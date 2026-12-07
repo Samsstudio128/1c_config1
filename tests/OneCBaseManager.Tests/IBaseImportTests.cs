@@ -1,0 +1,107 @@
+using OneCBaseManager.Config;
+using OneCBaseManager.Models;
+using OneCBaseManager.Services;
+using Xunit;
+
+namespace OneCBaseManager.Tests;
+
+public class IBaseImportTests
+{
+    private const string SampleV8i = """
+        [Бухгалтерия]
+        Connect=Srvr="srv-1c";Ref="buh";
+        ID=11111111-1111-1111-1111-111111111111
+
+        [Файловая]
+        Connect=File="C:\1C\bases\buh";
+        ID=22222222-2222-2222-2222-222222222222
+
+        [Плохая запись]
+        Connect=Srvr="";
+        ID=33333333-3333-3333-3333-333333333333
+        """;
+
+    [Fact]
+    public void Import_AddsValidBasesFromV8i()
+    {
+        var doc = V8iDocument.Parse(SampleV8i);
+        var result = IBaseImportService.ImportFromDocument(doc, Array.Empty<InfoBaseEntry>());
+
+        Assert.Equal(2, result.Added.Count);
+        Assert.Single(result.SkippedInvalid);
+        Assert.Contains(result.Added, e => e.Name == "Бухгалтерия" && e.Mode == ConnectionMode.Server);
+        Assert.Contains(result.Added, e => e.Name == "Файловая" && e.Mode == ConnectionMode.File);
+    }
+
+    [Fact]
+    public void Import_SkipsExistingByConnect()
+    {
+        var doc = V8iDocument.Parse(SampleV8i);
+        var existing = new[]
+        {
+            new InfoBaseEntry { Name = "Другое имя", Mode = ConnectionMode.Server, Server = "srv-1c", ServerBaseName = "buh" },
+        };
+
+        var result = IBaseImportService.ImportFromDocument(doc, existing);
+
+        Assert.Single(result.Added);
+        Assert.Equal("Файловая", result.Added[0].Name);
+        Assert.Contains("Бухгалтерия", result.SkippedDuplicates);
+    }
+
+    [Fact]
+    public void Import_DetectsDuplicatesInsideFile()
+    {
+        const string text = """
+            [База]
+            Connect=Srvr="srv";Ref="buh";
+
+            [База-копия]
+            Connect=Srvr="srv";Ref="buh";
+            """;
+
+        var result = IBaseImportService.ImportFromDocument(V8iDocument.Parse(text), Array.Empty<InfoBaseEntry>());
+
+        Assert.Single(result.Added);
+        Assert.Single(result.SkippedDuplicates);
+    }
+
+    [Fact]
+    public void Import_FromFileSystem_ReadsUtf8Bom()
+    {
+        var fs = new FakeFileSystem();
+        var path = @"C:\lists\shared.v8i";
+        fs.WriteAllBytes(path, TextFileFormat.Encode(SampleV8i, TextEncodingKind.Utf8Bom));
+
+        var result = IBaseImportService.ImportFromFile(fs, path, Array.Empty<InfoBaseEntry>());
+
+        Assert.Equal(2, result.Added.Count);
+    }
+
+    [Fact]
+    public void Import_MissingFile_ReportsError()
+    {
+        var fs = new FakeFileSystem();
+        var result = IBaseImportService.ImportFromFile(fs, @"C:\nope.v8i", Array.Empty<InfoBaseEntry>());
+
+        Assert.Empty(result.Added);
+        Assert.Single(result.SkippedInvalid);
+    }
+
+    [Fact]
+    public void Import_KeepsFolderAndExtraKeys()
+    {
+        const string text = """
+            [Отчётность]
+            Connect=Srvr="srv";Ref="rep";
+            Folder=/Сервис
+            OrderInList=1
+            """;
+
+        var result = IBaseImportService.ImportFromDocument(V8iDocument.Parse(text), Array.Empty<InfoBaseEntry>());
+        var entry = Assert.Single(result.Added);
+
+        Assert.Equal("/Сервис", entry.Folder);
+        Assert.Equal("1", entry.Extra["OrderInList"]);
+    }
+}

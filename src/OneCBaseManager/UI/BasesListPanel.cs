@@ -70,6 +70,7 @@ internal sealed class BasesListPanel : Panel
             WrapContents = false,
         };
         toolbar.Controls.Add(Ui.PrimaryButton("+ Добавить базу", (_, _) => add()));
+        toolbar.Controls.Add(Ui.Button("Импорт из файла (*.v8i)…", onClick: (_, _) => importFromFile()));
         toolbar.Controls.Add(Ui.Button("Изменить", onClick: (_, _) => edit()));
         toolbar.Controls.Add(Ui.Button("Удалить", onClick: (_, _) => remove()));
         toolbar.Controls.Add(Ui.Button("Вверх", onClick: (_, _) => move(-1)));
@@ -134,6 +135,28 @@ internal sealed class BasesListPanel : Panel
             bases.Add(form.Result);
             refreshAndNotify();
         }
+    }
+
+    /// <summary>Импорт баз из готового списка *.v8i: личного ibases.v8i или общего списка.</summary>
+    private void importFromFile()
+    {
+        using var form = new ImportBasesForm(bases);
+        if (form.ShowDialog(FindForm()) != DialogResult.OK)
+        {
+            return;
+        }
+
+        var imported = form.SelectedEntries;
+        if (imported.Count == 0)
+        {
+            return;
+        }
+
+        bases.AddRange(imported.Select(e => e.Clone()));
+        refreshAndNotify();
+        MessageBox.Show(FindForm(),
+            $"Импортировано баз: {imported.Count}. Проверьте пути и серверы, затем нажмите «Применить для всех пользователей».",
+            "Импорт завершён", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private void edit()

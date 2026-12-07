@@ -32,7 +32,7 @@ internal static class Program
 
         if (options.ShowVersion)
         {
-            Console.WriteLine($"Менеджер баз 1С, версия {typeof(Program).Assembly.GetName().Version}");
+            Console.WriteLine($"Менеджер баз 1С, версия {AppVersion.Display}");
             return 0;
         }
 
@@ -53,7 +53,7 @@ internal static class Program
         try
         {
             var store = new ConfigStore(environment);
-            Application.Run(new MainForm(store, environment));
+            Application.Run(new MainForm(store, environment, AppVersion.Display));
             return 0;
         }
         catch (Exception ex)
