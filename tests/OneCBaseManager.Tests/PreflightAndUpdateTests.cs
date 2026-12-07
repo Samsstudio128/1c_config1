@@ -211,6 +211,27 @@ public class UpdateServiceTests
     }
 
     [Fact]
+    public void ParseRelease_UntaggedLatestRelease_ReturnsNull()
+    {
+        // Регрессия: rolling-релиз с тегом «latest» (без версии) оказывался первым
+        // в /releases/latest, ToSemantic давал 0.0.0, и авто-обновление переставало
+        // предлагать новые версии вообще.
+        const string json = """
+        {
+          "tag_name": "latest",
+          "name": "Последняя сборка (latest)",
+          "html_url": "https://github.com/Samsstudio128/1c_config1/releases/tag/latest",
+          "body": "Автоматическая сборка",
+          "draft": false,
+          "prerelease": false
+        }
+        """;
+
+        Assert.Null(UpdateService.ParseRelease(json, "1.0.0"));
+        Assert.Null(UpdateService.ParseRelease(json, "1.2.0"));
+    }
+
+    [Fact]
     public async Task CheckAsync_UsesFetchResult()
     {
         // Версия релиза в фикстуре заведомо выше любой реальной версии сборки:

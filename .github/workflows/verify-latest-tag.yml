@@ -1,7 +1,15 @@
-# Проверка, что тег latest указывает на актуальный релиз latest.
-# Зачем: softprops/action-gh-release при существующем теге latest обновляет файлы релиза,
-# но сам тег не переставляет. Этот workflow сравнивает коммит тега latest с релизом и
-# пересоздаёт тег, если он отстал. Документация: docs/AI_HANDOFF.md (раздел про релизы).
+# Проверка, что тег latest указывает на последний успешный коммит main.
+#
+# ПОЧЕМУ ТОЛЬКО ПРОВЕРКА, А НЕ ПЕРЕСТАНОВКА:
+# softprops/action-gh-release обновляет файлы существующего релиза latest, но сам тег
+# не переставляет — тег остаётся на коммите, где он был создан. Раньше этот workflow
+# удалял тег и создавал заново. Это известная ловушка GitHub: удаление тега переводит
+# связанный релиз в ЧЕРНОВИК (draft), и пользователи перестают видеть latest.
+# Поэтому по умолчанию workflow ничего не меняет, а только предупреждает.
+# Пересоздание — по кнопке (workflow_dispatch) с reassign_tag=true, и только вместе
+# с последующей публикацией релиза (draft=false).
+#
+# Документация: docs/AI_HANDOFF.md, раздел «Релизы».
 
 name: Проверка тега latest
 
@@ -10,6 +18,11 @@ on:
     workflows: ['Сборка и EXE']
     types: [completed]
   workflow_dispatch:
+    inputs:
+      reassign_tag:
+        description: 'Переставить тег latest на текущий main (с риском draft — только вручную)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -24,20 +37,28 @@ jobs:
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     steps:
-      - name: Сравнить тег latest с релизом
+      - name: Сравнить тег latest с main
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           MAIN_SHA: ${{ github.event.workflow_run.head_sha }}
+          REASSIGN: ${{ inputs.reassign_tag }}
         run: |
           set -euo pipefail
           sha="${MAIN_SHA:-$(gh api "repos/$REPO/commits/main" --jq .sha)}"
           echo "Коммит main: $sha"
 
-          release_exists=$(gh api "repos/$REPO/releases/tags/latest" --jq .tag_name 2>/dev/null || true)
-          if [ -z "$release_exists" ]; then
+          release_json=$(gh api "repos/$REPO/releases/tags/latest" 2>/dev/null || true)
+          if [ -z "$release_json" ]; then
             echo "::warning::Релиз latest ещё не создан — пропускаем"
             exit 0
+          fi
+
+          # Черновик latest не виден пользователям: релиз становится черновиком,
+          # если его тег когда-либо удалили. Лечится только публикацией (draft=false).
+          draft=$(echo "$release_json" | jq -r .draft)
+          if [ "$draft" = "true" ]; then
+            echo "::warning::Релиз latest — ЧЕРНОВИК (не виден пользователям). Опубликуйте: gh api -X PATCH repos/$REPO/releases/$(echo "$release_json" | jq -r .id) -F draft=false"
           fi
 
           tag_sha=$(gh api "repos/$REPO/git/ref/tags/latest" --jq .object.sha 2>/dev/null || true)
@@ -48,9 +69,20 @@ jobs:
             exit 0
           fi
 
-          echo "Тег latest отстал — пересоздаём."
+          if [ "$REASSIGN" != "true" ]; then
+            echo "::notice::Тег latest отстаёт от main ($tag_sha != $sha) — это нормально: файлы релиза обновляются, тег остаётся. Перестановка только вручную (reassign_tag=true), т.к. удаление тега делает релиз черновиком."
+            exit 0
+          fi
+
+          echo "Пересоздаём тег latest (вручную, reassign_tag=true)."
+          release_id=$(echo "$release_json" | jq -r .id)
           gh api --method DELETE "repos/$REPO/git/refs/tags/latest" || true
           gh api --method POST "repos/$REPO/git/refs" \
             -f ref=refs/tags/latest -f sha="$sha" >/dev/null
-          echo "::notice::Тег latest переставлен на $sha"
-          gh api "repos/$REPO/git/ref/tags/latest" --jq '.object.sha' | xargs -I{} echo "Проверка: latest -> {}"
+          echo "Тег latest переставлен на $sha"
+
+          # Удаление тега перевело релиз в черновик — возвращаем публикацию.
+          sleep 3
+          gh api --method PATCH "repos/$REPO/releases/$release_id" -F draft=false >/dev/null
+          echo "Релиз latest опубликован снова."
+          gh api "repos/$REPO/releases/tags/latest" --jq '.draft'

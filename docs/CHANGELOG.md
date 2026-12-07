@@ -5,6 +5,53 @@
 
 ---
 
+## 2025-12-07 — чистка: черновик latest и перехваченный бейдж Latest
+
+**Автор:** агент Arena (ветка `arena/8beb4853-1c-config1`).
+
+При наведении порядка после выпуска v1.2.0 нашлись два дефекта релизного конвейера
+(оба проявились на реальном репозитории, оба исправлены и закрыты тестами):
+
+### 1. Релиз `latest` оказался черновиком (draft)
+- **Симптом:** релиз `latest` существовал, содержал 9 файлов, но имел `draft: true` —
+  страница `releases/tag/latest` отдавала 404 для пользователей.
+- **Причина:** известная ловушка GitHub — **удаление тега переводит связанный релиз в черновик**.
+  `verify-latest-tag.yml` при каждом прогоне удалял тег `latest` и создавал заново
+  (`DELETE` + `POST git/refs`), из-за чего релиз снова становился черновиком.
+- **Исправление:** `verify-latest-tag.yml` больше не меняет теги по умолчанию — только
+  предупреждает, если тег отстаёт от main или релиз остался черновиком. Пересоздание тега —
+  только вручную (`workflow_dispatch`, `reassign_tag=true`), и после него релиз немедленно
+  публикуется (`PATCH draft=false`).
+- Черновик, накопившийся сейчас, опубликован: `PATCH /releases/472690237 -F draft=false`.
+
+### 2. Бейдж «Latest» перехватила rolling-сборка
+- **Симптом:** `GET /releases/latest` возвращал релиз с тегом `latest`, а у такого тега нет
+  версии → `ToSemantic("latest") == 0.0.0` → `UpdateService` считал, что обновлений нет,
+  **авто-обновление переставало работать навсегда**.
+- **Причина:** `make_latest: true` в job `release-latest` (rolling-сборка из main). Публикация
+  черновика заодно перехватила бейдж у `v1.2.0`.
+- **Исправление:** в `release-latest` теперь `make_latest: false` (+ комментарий-предупреждение);
+  `UpdateService` дополнительно guard'ит тег без версии (`0.0.0` → обновления нет) — на случай,
+  если такой тег всё же окажется первым. Бейдж Latest возвращён версии `v1.2.0`.
+- В описание сборки `latest` добавлена версия (`needs.build.outputs.version`) и предупреждение,
+  что версия в этом файле может быть новее последнего тега.
+
+### Тесты
+- `ParseRelease_UntaggedLatestRelease_ReturnsNull` — тег `latest` не считается обновлением.
+- `StaticGuardTests.LatestRelease_DoesNotStealLatestBadge` — в блоке `release-latest` нет
+  `make_latest: true`.
+- `StaticGuardTests.VerifyLatestTag_DoesNotDeleteTagAutomatically` — DELETE тега только после
+  проверки `REASSIGN` + наличие `reassign_tag`.
+
+### Как проверить
+```bash
+gh api repos/Samsstudio128/1c_config1/releases/latest --jq .tag_name      # v1.2.0
+gh api repos/Samsstudio128/1c_config1/releases/tags/latest --jq .draft    # false
+curl -s -o /dev/null -w '%{http_code}\n' https://github.com/Samsstudio128/1c_config1/releases/tag/latest  # 200
+```
+
+---
+
 ## 2025-12-07 — v1.2.0 ВЫПУЩЕН (тег `v1.2.0`, релиз на GitHub)
 
 **Автор:** агент Arena.

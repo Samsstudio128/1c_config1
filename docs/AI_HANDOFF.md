@@ -23,6 +23,15 @@ PR #7 (фичи), #8 (тест обновлений не зависит от в�
 смёржены в `main`. Релиз: 9 файлов (x64, x86, sha256, SIGNATURE, INSTRUCTION, config.example, zip).
 
 **Правила, добытые кровью:**
+- **Удаление тега делает связанный релиз ЧЕРНОВИКОМ** (поведение GitHub). Не удаляйте теги
+  `latest`/`vX.Y.Z` ради «переставить» — публикуйте релиз обратно (`PATCH /releases/{id}` `draft=false`).
+  `verify-latest-tag.yml` теперь только предупреждает; перестановка — вручную (`reassign_tag=true`).
+- **Никогда `make_latest: true` на rolling-релизе `latest`**: он перехватывает бейдж Latest,
+  и `/releases/latest` (авто-обновление) возвращает тег без версии. Бейдж должен оставаться
+  у версионированного релиза.
+- Проверка «всё ли хорошо с релизами» одной командой:
+  `gh api repos/Samsstudio128/1c_config1/releases --jq '.[] | "\(.tag_name) draft=\(.draft)"'`.
+
 - Меняете список файлов релиза — правьте ОБА job'а: `release-latest` и `release-tag`
   (иначе `softprops/action-gh-release` молча пропускает отсутствующие файлы).
   Guard: `StaticGuardTests.ReleaseTag_ContainsX86AndZipSteps`.

@@ -92,4 +92,32 @@ public class StaticGuardTests
         Assert.Contains("artifacts/1CBaseManager-x86.exe", tail);
         Assert.Contains("artifacts/1CBaseManager-win-x64.zip", tail);
     }
+
+    [Fact]
+    public void LatestRelease_DoesNotStealLatestBadge()
+    {
+        var yaml = read(Path.Combine(".github", "workflows", "build.yml"));
+        var latestJob = yaml.IndexOf("release-latest:", StringComparison.Ordinal);
+        var tagJob = yaml.IndexOf("release-tag:", StringComparison.Ordinal);
+
+        Assert.True(latestJob > 0 && tagJob > latestJob);
+        var latestBlock = yaml.Substring(latestJob, tagJob - latestJob);
+
+        // make_latest: true на rolling-релизе latest перехватывает бейдж Latest,
+        // и /releases/latest (авто-обновление) возвращает тег без версии.
+        Assert.DoesNotContain("make_latest: true", latestBlock);
+        Assert.Contains("make_latest: false", latestBlock);
+    }
+
+    [Fact]
+    public void VerifyLatestTag_DoesNotDeleteTagAutomatically()
+    {
+        var yaml = read(Path.Combine(".github", "workflows", "verify-latest-tag.yml"));
+
+        // Удаление тега переводит связанный релиз в черновик (известная ловушка GitHub),
+        // поэтому DELETE допускается только в ветке ручного reassign_tag=true.
+        var deleteIndex = yaml.IndexOf("git/refs/tags/latest", yaml.IndexOf("REASSIGN", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.True(deleteIndex > 0, "DELETE тега должен быть только после проверки REASSIGN");
+        Assert.Contains("reassign_tag", yaml);
+    }
 }
