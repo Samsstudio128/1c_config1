@@ -167,7 +167,7 @@ guard-тест `ReleaseTag_ContainsX86AndZipSteps` это проверяет.
   `Audience` (свойство базы) складываются, персональные базы — только «своим».
 - Тесты: `BaseAudienceTests` (в т. ч. «персональная база не попадает в общий список»).
 
-## Обновление с загрузкой EXE
+## Обновление с загрузкой EXE (в v1.5.1, выпущено)
 
 - `Services/UpdateService.cs` — проверка `releases/latest`, сравнение версий и **ссылки на ассеты**
   (`X64AssetUrl`, `X86AssetUrl`, `ChecksumUrl`). Тег без версии (rolling `latest`) игнорируется.
@@ -182,6 +182,12 @@ guard-тест `ReleaseTag_ContainsX86AndZipSteps` это проверяет.
 - `UpdateForm` — прогресс, отмена, предупреждение при несовпадении хеша. Возвращает
   `DialogResult.OK`, чтобы `MainForm.showUpdate` закрыл главное окно и освободил exe.
 - Настройка `AppConfig.CheckForUpdates` (по умолчанию включена) — для сетей без интернета.
+- **Контрольные суммы раздельные**: `1CBaseManager.sha256.txt` (x64) и
+  `1CBaseManager-x86.sha256.txt` (x86). Сверять файл одной разрядности с суммой другой нельзя —
+  хеши разные. Используйте `ChecksumUrlFor(is64Bit)`.
+- **BOM**: CI пишет `.sha256.txt` через PowerShell `Out-File -Encoding utf8`, а PS 5.1 добавляет BOM.
+  `Trim()` его не удаляет — перед разбором нужен `TrimStart('\uFEFF')`, иначе токен длиной 65
+  не пройдёт проверку на 64 символа.
 - Разрядность: `Environment.Is64BitProcess` → x64 или x86.
 
 ## Оформление в цветах 1С
