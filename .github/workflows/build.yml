@@ -46,6 +46,9 @@ jobs:
     steps:
       - name: Получить код
         uses: actions/checkout@v5
+        with:
+          # Нужны теги: версия сборки из main берётся от последнего тега v*.
+          fetch-depth: 0
 
       - name: Установить .NET SDK
         uses: actions/setup-dotnet@v5
@@ -56,8 +59,21 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $version = '1.0.0'
-          if ($env:GITHUB_REF -match '^refs/tags/v(?<v>\d+\.\d+\.\d+)') { $version = $Matches['v'] }
+          # Единственный источник версии — git-тег vX.Y.Z.
+          # На теге берём его версию, на main/PR — последний достижимый тег,
+          # чтобы сборка из main не рапортовала «1.0.0» (иначе авто-обновление врало бы).
+          $version = $null
+          if ($env:GITHUB_REF -match '^refs/tags/v(?<v>\d+\.\d+\.\d+)') {
+            $version = $Matches['v']
+          } else {
+            $tag = (git describe --tags --abbrev=0 --match 'v*' 2>$null)
+            if ($tag -match 'v(?<v>\d+\.\d+\.\d+)') { $version = $Matches['v'] }
+          }
+          if (-not $version) {
+            # Тегов нет (например, свежий форк) — берём версию из csproj.
+            $version = ([xml](Get-Content 'src/OneCBaseManager/OneCBaseManager.csproj')).Project.PropertyGroup.Version
+          }
+          if (-not $version) { throw 'Не удалось определить версию' }
           $build = if ($env:GITHUB_RUN_NUMBER) { $env:GITHUB_RUN_NUMBER } else { '0' }
           "version=$version" >> $env:GITHUB_OUTPUT
           "build=$build" >> $env:GITHUB_OUTPUT
@@ -151,6 +167,7 @@ jobs:
             if ($err) { Write-Host "stderr: [$err]" }
             if ($proc.ExitCode -ne 0) { throw "EXE завершился с кодом $($proc.ExitCode); stdout=[$out]; stderr=[$err]" }
             if ($out -notmatch '(?<v>\d+\.\d+\.\d+)') { throw "EXE не ответил версией; stdout=[$out]" }
+            # Версия должна совпадать с ожидаемой: иначе «зелёный» CI выпускает EXE с чужой версией.
             if ($Matches['v'] -ne '${{ steps.version.outputs.version }}') {
               throw "Версия EXE ($($Matches['v'])) не совпадает с тегом (${{ steps.version.outputs.version }})"
             }
@@ -236,6 +253,7 @@ jobs:
 
   build-x86:
     name: Сборка win-x86
+    needs: build
     runs-on: windows-latest
     steps:
       - name: Получить код
@@ -253,6 +271,8 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true `
             -p:DebugType=none -p:DebugSymbols=false `
+            -p:Version=${{ needs.build.outputs.version }} `
+            -p:InformationalVersion=${{ needs.build.outputs.version }} `
             -o artifacts/win-x86
           New-Item -ItemType Directory -Force -Path artifacts/package-x86 | Out-Null
           Copy-Item 'artifacts/win-x86/1CBaseManager.exe' 'artifacts/package-x86/1CBaseManager.exe'
@@ -271,7 +291,11 @@ jobs:
           $out = $readTask.GetAwaiter().GetResult()
           Write-Host "stdout: [$out]"
           if ($proc.ExitCode -ne 0) { throw "EXE x86 завершился с кодом $($proc.ExitCode)" }
-          if ($out -notmatch '\d+\.\d+\.\d+') { throw "EXE x86 не ответил версией: $out" }
+          if ($out -notmatch '(?<v>\d+\.\d+\.\d+)') { throw "EXE x86 не ответил версией: $out" }
+          # x86 собирается с той же версией, что x64 (needs.build.outputs.version).
+          if ($Matches['v'] -ne '${{ needs.build.outputs.version }}') {
+            throw "Версия EXE x86 ($($Matches['v'])) не совпадает с ожидаемой (${{ needs.build.outputs.version }})"
+          }
       - name: Подпись EXE x86
         shell: pwsh
         env:
