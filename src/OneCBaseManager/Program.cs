@@ -22,24 +22,25 @@ internal static class Program
     {
         var options = CommandLineOptions.Parse(args);
 
-        if (options.Apply || options.ShowVersion || options.ShowHelp)
-        {
-            // WinExe не имеет собственной консоли; при запуске из GPO/RMM вывод не нужен,
-            // но если консоль есть (cmd, PowerShell) — пишем в неё.
-            TryAttachConsole();
-            RedirectConsoleToParent();
-        }
-
         if (options.ShowVersion)
         {
-            Console.WriteLine($"Менеджер баз 1С, версия {typeof(Program).Assembly.GetName().Version}");
+            // Тихий консольный режим: WinExe с Gui-подсистемой, консоли может не быть,
+            // поэтому пишем в StdOut явно (работает при RedirectStandardOutput из скриптов/CI).
+            WriteConsoleLine(AppVersion.CliLine);
             return 0;
         }
 
         if (options.ShowHelp)
         {
-            Console.WriteLine(CommandLineOptions.HelpText);
+            WriteConsoleLine(CommandLineOptions.HelpText);
             return 0;
+        }
+
+        if (options.Apply)
+        {
+            // Для GPO/RMM вывод не обязателен, но если консоль есть — пишем в неё.
+            TryAttachConsole();
+            RedirectConsoleToParent();
         }
 
         ApplicationConfiguration.Initialize();
@@ -53,7 +54,7 @@ internal static class Program
         try
         {
             var store = new ConfigStore(environment);
-            Application.Run(new MainForm(store, environment));
+            Application.Run(new MainForm(store, environment, AppVersion.Display, options.AutoApply));
             return 0;
         }
         catch (Exception ex)
@@ -61,6 +62,28 @@ internal static class Program
             MessageBox.Show("Критическая ошибка: " + ex,
                 "Менеджер баз 1С", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
+        }
+    }
+
+    /// <summary>
+    /// Пишет строку в стандартный вывод без зависимости от Console.Out (для WinExe).
+    /// Если stdout закрыт/отсутствует — молча выходит.
+    /// </summary>
+    private static void WriteConsoleLine(string text)
+    {
+        try
+        {
+            using var stdout = Console.OpenStandardOutput();
+            using var writer = new StreamWriter(stdout, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false))
+            {
+                AutoFlush = true,
+                NewLine = "\n",
+            };
+            writer.WriteLine(text);
+        }
+        catch
+        {
+            // Вывода нет — это нормально для двойного щелчка по EXE.
         }
     }
 
@@ -180,6 +203,9 @@ internal sealed class CommandLineOptions
 
     public string? ConfigPath { get; private set; }
 
+    /// <summary>--elevated: после перезапуска с UAC сразу применить конфигурацию.</summary>
+    public bool AutoApply { get; private set; }
+
     public static CommandLineOptions Parse(string[] args)
     {
         var options = new CommandLineOptions();
@@ -195,6 +221,9 @@ internal sealed class CommandLineOptions
                 case "--dry-run":
                 case "--dryrun":
                     options.DryRun = true;
+                    break;
+                case "--elevated":
+                    options.AutoApply = true;
                     break;
                 case "--version":
                 case "/version":

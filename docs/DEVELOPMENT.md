@@ -4,6 +4,8 @@
 
 - .NET 8, WinForms (`net8.0-windows`), C# 12.
 - Публикация: `dotnet publish -r win-x64 --self-contained -p:PublishSingleFile=true` — один EXE.
+- Манифест не подключаем вручную: SDK генерирует его сам, DPI задаётся `ApplicationHighDpiMode`.
+  Запуск — без UAC; повышение прав предлагается в интерфейсе (кнопка «Применить»).
 - Тесты: xUnit (`tests/OneCBaseManager.Tests`), запускаются на любом раннере, включая Linux:
   логика применения работает через `IFileSystem`/`IEnvironmentInfo` и не требует Windows.
 
@@ -12,7 +14,6 @@
 ```
 src/OneCBaseManager/
   Program.cs                 точка входа, режимы GUI и --apply
-  app.manifest               requireAdministrator, DPI, long paths
   Models/InfoBaseEntry.cs    модель базы и валидация
   Config/V8iDocument.cs      формат *.v8i (ibases.v8i, общий список)
   Config/OneCStartConfigFile.cs  формат 1CEStart.cfg

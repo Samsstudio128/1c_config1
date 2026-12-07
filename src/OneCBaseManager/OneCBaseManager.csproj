@@ -12,8 +12,9 @@
     <Product>Менеджер баз 1С</Product>
     <Company>1CBaseManager</Company>
     <Description>Подключение информационных баз 1С всем пользователям компьютера / терминального сервера</Description>
-    <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <!-- DPI: манифест генерирует SDK; кастомный app.manifest не используем (ломается SxS при publish) -->
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <Version>1.0.0</Version>
     <FileVersion>1.0.0.0</FileVersion>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>

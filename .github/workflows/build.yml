@@ -124,6 +124,43 @@ jobs:
           "$hash  1CBaseManager.exe" | Out-File -Encoding utf8 'artifacts/package/1CBaseManager.sha256.txt'
           Write-Host "SHA256: $hash"
 
+      - name: Проверка опубликованного EXE (--version)
+        shell: pwsh
+        run: |
+          try {
+            $exe = (Resolve-Path 'artifacts/win-x64/1CBaseManager.exe').Path
+            if (-not (Test-Path $exe)) { throw "EXE не найден: $exe" }
+            Write-Host "Запуск: $exe --version"
+            $psi = [System.Diagnostics.ProcessStartInfo]::new($exe, '--version')
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+            $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $outTask = $proc.StandardOutput.ReadToEndAsync()
+            $errTask = $proc.StandardError.ReadToEndAsync()
+            if (-not $proc.WaitForExit(60000)) {
+              try { $proc.Kill() } catch {}
+              throw "EXE не завершился за 60 с (--version)"
+            }
+            $out = $outTask.GetAwaiter().GetResult()
+            $err = $errTask.GetAwaiter().GetResult()
+            Write-Host "exit: $($proc.ExitCode)"
+            Write-Host "stdout: [$out]"
+            if ($err) { Write-Host "stderr: [$err]" }
+            if ($proc.ExitCode -ne 0) { throw "EXE завершился с кодом $($proc.ExitCode); stdout=[$out]; stderr=[$err]" }
+            if ($out -notmatch '(?<v>\d+\.\d+\.\d+)') { throw "EXE не ответил версией; stdout=[$out]" }
+            if ($Matches['v'] -ne '${{ steps.version.outputs.version }}') {
+              throw "Версия EXE ($($Matches['v'])) не совпадает с тегом (${{ steps.version.outputs.version }})"
+            }
+            Write-Host "Smoke-проверка EXE пройдена: версия $($Matches['v'])"
+          } catch {
+            $msg = $_.Exception.Message -replace "`n", ' | '
+            Write-Output "::error title=SMOKE FAILED::$msg"
+            exit 1
+          }
+
       - name: Артефакты сборки
         uses: actions/upload-artifact@v5
         with:
