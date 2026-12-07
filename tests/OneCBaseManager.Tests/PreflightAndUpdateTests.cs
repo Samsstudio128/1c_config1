@@ -215,7 +215,7 @@ public class UpdateServiceTests
     {
         // Версия релиза в фикстуре заведомо выше любой реальной версии сборки:
         // тест не должен зависеть от версии, с которой собран EXE (на теге v1.2.0 «1.1.0» уже не новее).
-        const string json = ReleaseJson.Replace("v1.1.0", "v99.0.0").Replace("Менеджер баз 1С v1.1.0", "Менеджер баз 1С v99.0.0");
+        var json = ReleaseJson.Replace("v1.1.0", "v99.0.0").Replace("Менеджер баз 1С v1.1.0", "Менеджер баз 1С v99.0.0");
         var service = new UpdateService((uri, _) =>
         {
             Assert.Contains("Samsstudio128/1c_config1", uri.ToString());
