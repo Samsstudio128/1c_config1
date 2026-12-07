@@ -45,7 +45,7 @@ internal sealed class PreflightForm : Form
                 : report.HasWarnings ? "Можно применять, есть предупреждения"
                 : "Всё в порядке — можно применять",
             Font = new Font("Segoe UI Semibold", 14f),
-            ForeColor = Color.White,
+            ForeColor = Theme.TextOnDark,
             AutoSize = true,
             Location = new Point(20, 10),
         });
@@ -53,7 +53,7 @@ internal sealed class PreflightForm : Form
         {
             Text = report.Summary,
             Font = new Font("Segoe UI", 9.5f),
-            ForeColor = Color.White,
+            ForeColor = Theme.TextOnDark,
             AutoSize = false,
             Height = 24,
             Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
@@ -63,6 +63,7 @@ internal sealed class PreflightForm : Form
         header.Controls.Add(summaryLabel);
         header.Resize += (_, _) =>
             summaryLabel.Width = Math.Max(120, header.ClientSize.Width - summaryLabel.Left - 20);
+        Ui.AccentStripe(header);
         Controls.Add(header);
 
         var list = new ListView
@@ -95,7 +96,7 @@ internal sealed class PreflightForm : Form
             list.Items.Add(row);
         }
 
-        var listCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(8) };
+        var listCard = new Panel { Dock = DockStyle.Fill, BackColor = Theme.CardBack, Padding = new Padding(8) };
         listCard.Controls.Add(list);
         Controls.Add(listCard);
 

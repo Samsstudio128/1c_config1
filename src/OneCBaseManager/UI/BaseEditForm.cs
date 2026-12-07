@@ -81,6 +81,8 @@ internal sealed class BaseEditForm : Form
             AutoScroll = true,
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        // Жёлтый акцент 1С: layout закрывает клиент формы, поэтому полосу рисуем на нём.
+        Ui.AccentStripe(layout);
         Controls.Add(layout);
 
         // Название

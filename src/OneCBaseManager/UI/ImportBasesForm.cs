@@ -28,7 +28,7 @@ internal sealed class ImportBasesForm : Form
         Dock = DockStyle.Top,
         Font = new Font("Consolas", 9f),
         ForeColor = Theme.TextPrimary,
-        BackColor = Color.White,
+        BackColor = Theme.CardBack,
         TextAlign = ContentAlignment.MiddleLeft,
         Padding = new Padding(4, 0, 0, 0),
         Text = "Файл не выбран",
@@ -74,6 +74,7 @@ internal sealed class ImportBasesForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        Ui.AccentStripe(layout);
         Controls.Add(layout);
 
         layout.Controls.Add(Ui.SectionLabel("Откуда взять список"));
@@ -91,7 +92,7 @@ internal sealed class ImportBasesForm : Form
 
         layout.Controls.Add(pathLabel);
 
-        var listCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(1) };
+        var listCard = new Panel { Dock = DockStyle.Fill, BackColor = Theme.CardBack, Padding = new Padding(1) };
         listCard.Controls.Add(foundList);
         layout.Controls.Add(listCard);
 

@@ -32,6 +32,7 @@ internal sealed class UpdateForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        Ui.AccentStripe(layout);
         Controls.Add(layout);
 
         layout.Controls.Add(new Label
@@ -52,7 +53,7 @@ internal sealed class UpdateForm : Form
             ScrollBars = ScrollBars.Vertical,
             BorderStyle = BorderStyle.FixedSingle,
             Font = Theme.BaseFont,
-            BackColor = Color.FromArgb(250, 250, 250),
+            BackColor = Theme.PageBack,
             Text = string.IsNullOrWhiteSpace(info.Notes) ? "Описание изменений не указано." : info.Notes,
         });
         layout.Controls.Add(new Label

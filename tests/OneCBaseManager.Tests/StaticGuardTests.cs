@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Xunit;
@@ -119,5 +120,71 @@ public class StaticGuardTests
         var deleteIndex = yaml.IndexOf("git/refs/tags/latest", yaml.IndexOf("REASSIGN", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.True(deleteIndex > 0, "DELETE тега должен быть только после проверки REASSIGN");
         Assert.Contains("reassign_tag", yaml);
+    }
+    [Fact]
+    public void UiColors_AreOnlyDefinedInTheme()
+    {
+        // Фирменные цвета 1С собраны в UI/Theme.cs. Хардкод в окнах обходит тему:
+        // перекраска «в 1С» разъезжается, а контраст никто не проверяет.
+        var ui = Path.Combine(repoRoot(), "src", "OneCBaseManager", "UI");
+        var offenders = Directory
+            .EnumerateFiles(ui, "*.cs")
+            .Where(f => !f.EndsWith("Theme.cs", StringComparison.OrdinalIgnoreCase))
+            .Where(f => Regex.IsMatch(File.ReadAllText(f), @"Color\.(FromArgb|White|Black|Gray|LightGray)"))
+            .Select(Path.GetFileName)
+            .ToList();
+
+        Assert.True(offenders.Count == 0,
+            "цвета должны задаваться через Theme: " + string.Join(", ", offenders));
+    }
+
+    [Fact]
+    public void Theme_TextContrastMeetsAa()
+    {
+        // Решение пользователя: читаемость важнее яркости. Проверяем ключевые пары
+        // «текст/фон» по WCAG: мелкий текст должен быть не ниже AA (4.5:1).
+        var theme = File.ReadAllText(Path.Combine(repoRoot(), "src", "OneCBaseManager", "UI", "Theme.cs"));
+
+        Assert.True(ContrastOf(theme, "TextOnDark", "AccentDark") >= 4.5, "текст на шапке");
+        Assert.True(ContrastOf(theme, "TextOnDark", "Accent") >= 4.5, "белый на главной кнопке");
+        Assert.True(ContrastOf(theme, "TextPrimary", "PageBack") >= 4.5, "основной текст на фоне");
+        Assert.True(ContrastOf(theme, "TextSecondary", "PageBack") >= 4.5, "вторичный текст на фоне");
+        Assert.True(ContrastOf(theme, "TextPrimary", "YellowSoft") >= 4.5, "текст на жёлтой строке");
+    }
+
+    /// <summary>Контраст двух цветов темы по WCAG.</summary>
+    private static double ContrastOf(string themeSource, string foreground, string background)
+    {
+        static Color parse(string source, string name)
+        {
+            // Цвет задаётся либо FromArgb(...), либо именем (Color.White).
+            var m = Regex.Match(source, @"\b" + name + @"\s*=\s*Color\.FromArgb\((\d+),\s*(\d+),\s*(\d+)\)");
+            if (m.Success)
+            {
+                return Color.FromArgb(
+                    int.Parse(m.Groups[1].Value),
+                    int.Parse(m.Groups[2].Value),
+                    int.Parse(m.Groups[3].Value));
+            }
+
+            var named = Regex.Match(source, @"\b" + name + @"\s*=\s*Color\.(White|Black)\b");
+            Assert.True(named.Success, $"в Theme.cs не найден цвет {name}");
+            return named.Groups[1].Value == "White" ? Color.White : Color.Black;
+        }
+
+        static double luminance(Color c)
+        {
+            static double channel(int v)
+            {
+                var x = v / 255.0;
+                return x <= 0.03928 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4);
+            }
+
+            return 0.2126 * channel(c.R) + 0.7152 * channel(c.G) + 0.0722 * channel(c.B);
+        }
+
+        var a = luminance(parse(themeSource, foreground));
+        var b = luminance(parse(themeSource, background));
+        return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
     }
 }
