@@ -8,6 +8,12 @@ public sealed class FakeFileSystem : IFileSystem
 {
     public Dictionary<string, byte[]> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Пути, запись в которые должна падать (имитация заблокированного файла,
+    /// прав доступа, файла, открытого другой программой).
+    /// </summary>
+    public HashSet<string> FailWritesFor { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public HashSet<string> Directories { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public bool FileExists(string path) => Files.ContainsKey(PathUtil.Normalize(path));
@@ -19,6 +25,11 @@ public sealed class FakeFileSystem : IFileSystem
     public void WriteAllBytes(string path, byte[] bytes)
     {
         var normalized = PathUtil.Normalize(path);
+        if (FailWritesFor.Contains(normalized))
+        {
+            throw new IOException("Файл занят другим процессом: " + normalized);
+        }
+
         Files[normalized] = bytes;
         var dir = PathUtil.GetDirectoryName(normalized);
         while (!string.IsNullOrEmpty(dir))

@@ -88,6 +88,13 @@ public sealed class ConfigApplyService
     /// <summary>Строит план без записи — для предпросмотра в интерфейсе.</summary>
     public ApplyReport Preview(AppConfig config) => Apply(config, dryRun: true);
 
+    /// <summary>
+    /// Разрешить применение ПУСТОГО списка баз, когда общий список уже существует.
+    /// Пустой список стирает общий файл и отключает CommonInfoBases у всех пользователей —
+    /// это массовое отключение 1С на компьютере/сервере. Требуем явного подтверждения.
+    /// </summary>
+    public bool AllowEmptyList { get; set; }
+
     /// <summary>Применяет конфигурацию к компьютеру.</summary>
     public ApplyReport Apply(AppConfig config, bool dryRun = false)
     {
@@ -101,6 +108,21 @@ public sealed class ConfigApplyService
             return report;
         }
 
+        // Защита от массового отключения: пустой список баз затрёт общий файл и уберёт
+        // CommonInfoBases у всех пользователей. Такое может случиться при повреждённом
+        // config.json или случайном удалении всех строк — это должен решать человек.
+        if (!AllowEmptyList && config.ManageCommonFile && config.Bases.Count == 0)
+        {
+            var commonPath = CommonListPath(config);
+            if (fileSystem.FileExists(commonPath))
+            {
+                report.Errors.Add(
+                    "Список баз пуст, а общий файл уже подключён. Применение удалило бы базы у ВСЕХ "
+                    + "пользователей. Если это действительно нужно — подтвердите очистку отдельно.");
+                return report;
+            }
+        }
+
         try
         {
             applyCommonList(config, report, dryRun);
@@ -111,7 +133,19 @@ public sealed class ConfigApplyService
             {
                 foreach (var profile in DiscoverUserProfiles())
                 {
-                    applyUserProfile(config, profile, report, dryRun, isCurrentUser: PathUtil.AreEqual(profile, environment.CurrentUserProfile));
+                    // Сбой у ОДНОГО пользователя (файл занят, нет прав, битый профиль)
+                    // не должен срывать обработку остальных: иначе одна заблокированная
+                    // папка оставляет всех прочих без подключения.
+                    try
+                    {
+                        applyUserProfile(config, profile, report, dryRun, isCurrentUser: PathUtil.AreEqual(profile, environment.CurrentUserProfile));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        report.Warnings.Add(
+                            $"Профиль «{PathUtil.GetFileName(profile)}» пропущен: {ex.Message}. " +
+                            "Остальные пользователи обработаны.");
+                    }
                 }
             }
 
@@ -211,7 +245,11 @@ public sealed class ConfigApplyService
         var result = doc.ApplyManagedEntries(commonBases, keepForeignSections: !config.ManageCommonFile);
 
         // Общий файл — тоже список баз: дубли в нём видны всем пользователям.
-        if (config.RemoveDuplicateBases)
+        // Но когда файлом НЕ управляем (ManageCommonFile=false), обещание —
+        // «только дополняем, ручные записи сохраняются». Удаление дублей противоречит
+        // обещанию: чужие секции могут отличаться только регистром/пробелами в Connect.
+        // Поэтому чистим дубли только в управляемом режиме.
+        if (config.RemoveDuplicateBases && config.ManageCommonFile)
         {
             var dedupe = doc.RemoveDuplicates();
             foreach (var name in dedupe.Removed)

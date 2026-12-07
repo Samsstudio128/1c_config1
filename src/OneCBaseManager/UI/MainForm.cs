@@ -317,6 +317,12 @@ internal sealed class MainForm : Form
         }
     }
 
+    /// <summary>
+    /// Читает конфигурацию. При ошибке файл НЕ затирается: сохранение пустого
+    /// конфига уничтожило бы список баз пользователя без возможности отката.
+    /// Битый файл переименовывается в config.json.broken-&lt;время&gt;, чтобы его можно
+    /// было починить руками, и пользователь получает об этом явное сообщение.
+    /// </summary>
     private AppConfig loadConfig()
     {
         try
@@ -325,10 +331,44 @@ internal sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Не удалось прочитать конфигурацию:\n{ex.Message}\n\nБудет создана новая конфигурация.",
+            log("ОШИБКА чтения конфигурации: " + ex.Message);
+
+            var savedAs = preserveBrokenConfig();
+
+            MessageBox.Show(
+                "Не удалось прочитать конфигурацию — файл повреждён или недоступен.\n\n"
+                + ex.Message
+                + (savedAs is null
+                    ? "\n\nФайл оставлен на месте без изменений."
+                    : "\n\nКопия исходного файла сохранена:\n" + savedAs)
+                + "\n\nПрограмма запустится с пустым списком баз. "
+                + "Если базы уже подключены — закройте программу, исправьте файл конфигурации "
+                + "и запустите снова.",
                 "Менеджер баз 1С", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            var fresh = AppConfig.CreateDefault();
-            return fresh;
+
+            return AppConfig.CreateDefault();
+        }
+    }
+
+    /// <summary>Копирует нечитаемый config.json рядом, чтобы данные не пропали. Возвращает путь копии.</summary>
+    private string? preserveBrokenConfig()
+    {
+        try
+        {
+            var path = store.ConfigPath;
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            var copy = $"{path}.broken-{DateTime.Now:yyyyMMdd-HHmmss}";
+            File.Copy(path, copy, overwrite: false);
+            return copy;
+        }
+        catch (Exception ex)
+        {
+            log("Не удалось сохранить копию повреждённой конфигурации: " + ex.Message);
+            return null;
         }
     }
 
@@ -397,6 +437,30 @@ internal sealed class MainForm : Form
 
         saveSilently();
 
+        // Пустой список при уже подключённом общем файле стирает базы у ВСЕХ
+        // пользователей. Спрашиваем явно и только тогда разрешаем.
+        var allowEmpty = false;
+        if (config.ManageCommonFile && config.Bases.Count == 0 && File.Exists(config.GetCommonListPath(environment)))
+        {
+            var answer = MessageBox.Show(this,
+                "Список баз пуст, а общий список уже подключён пользователям.\n\n"
+                + "Применение УДАЛИТ базы из общего списка и отключит его — "
+                + "у всех пользователей этого компьютера базы исчезнут из 1С.\n\n"
+                + "Действительно очистить список для всех?",
+                "Очистка списка баз для всех", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2);
+
+            if (answer != DialogResult.Yes)
+            {
+                statusLabel.Text = "Применение отменено: пустой список";
+                statusLabel.ForeColor = Theme.TextSecondary;
+                log("Применение отменено: список баз пуст, очистка не подтверждена.");
+                return;
+            }
+
+            allowEmpty = true;
+        }
+
         // Предпроверка: конфигурация, окружение, доступность баз.
         if (!runPreflight())
         {
@@ -414,7 +478,10 @@ internal sealed class MainForm : Form
         var logStart = logBox.TextLength;
         try
         {
-            var service = new ConfigApplyService(RealFileSystem.Instance, environment);
+            var service = new ConfigApplyService(RealFileSystem.Instance, environment)
+            {
+                AllowEmptyList = allowEmpty,
+            };
             log((dryRun ? "=== ПРЕДПРОСМОТР ===" : "=== ПРИМЕНЕНИЕ ===") + $" баз: {config.Bases.Count(b => b.Enabled)}, общий файл: {config.GetCommonListPath(environment)}");
             foreach (var profile in service.DiscoverUserProfiles())
             {
