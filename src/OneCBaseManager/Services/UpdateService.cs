@@ -10,7 +10,8 @@ namespace OneCBaseManager.Services;
 /// <param name="Notes">Описание изменений.</param>
 /// <param name="X64AssetUrl">Прямая ссылка на 1CBaseManager.exe (x64).</param>
 /// <param name="X86AssetUrl">Прямая ссылка на 1CBaseManager-x86.exe.</param>
-/// <param name="ChecksumUrl">Ссылка на 1CBaseManager.sha256.txt.</param>
+/// <param name="ChecksumUrl">Ссылка на 1CBaseManager.sha256.txt (контрольная сумма x64).</param>
+/// <param name="X86ChecksumUrl">Ссылка на 1CBaseManager-x86.sha256.txt.</param>
 public sealed record UpdateInfo(
     string Tag,
     string SemanticVersion,
@@ -18,12 +19,19 @@ public sealed record UpdateInfo(
     string? Notes,
     string? X64AssetUrl = null,
     string? X86AssetUrl = null,
-    string? ChecksumUrl = null)
+    string? ChecksumUrl = null,
+    string? X86ChecksumUrl = null)
 {
     public string Display => $"Доступно обновление {SemanticVersion}";
 
     /// <summary>Ссылка на файл нужной разрядности: 64-битная программа берёт x64, 32-битная — x86.</summary>
     public string? AssetUrlFor(bool is64Bit) => is64Bit ? X64AssetUrl : X86AssetUrl;
+
+    /// <summary>
+    /// Контрольная сумма ИМЕННО своего файла. У x64 и x86 разные exe, значит и разные
+    /// хеши: сверка x86-файла с x64-хешем всегда проваливалась бы.
+    /// </summary>
+    public string? ChecksumUrlFor(bool is64Bit) => is64Bit ? ChecksumUrl : X86ChecksumUrl;
 }
 
 /// <summary>
@@ -128,8 +136,8 @@ public sealed class UpdateService
         }
 
         var notes = readString(root, "body");
-        var (x64, x86, checksum) = readAssets(root);
-        return new UpdateInfo(tag!, semantic, url!, trim(notes), x64, x86, checksum);
+        var (x64, x86, checksum, x86Checksum) = readAssets(root);
+        return new UpdateInfo(tag!, semantic, url!, trim(notes), x64, x86, checksum, x86Checksum);
     }
 
     /// <summary>Сравнивает версии вида «1.2.3» (префикс v и суффикс +build отбрасываются).</summary>
@@ -186,14 +194,14 @@ public sealed class UpdateService
     /// Достаёт прямые ссылки на файлы релиза. Имена совпадают с тем, что публикует CI,
     /// поэтому сравнение без учёта регистра и с поиском по имени файла в конце пути.
     /// </summary>
-    private static (string? X64, string? X86, string? Checksum) readAssets(JsonElement root)
+    private static (string? X64, string? X86, string? Checksum, string? X86Checksum) readAssets(JsonElement root)
     {
         if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
         {
-            return (null, null, null);
+            return (null, null, null, null);
         }
 
-        string? x64 = null, x86 = null, checksum = null;
+        string? x64 = null, x86 = null, checksum = null, x86Checksum = null;
         foreach (var asset in assets.EnumerateArray())
         {
             if (asset.ValueKind != JsonValueKind.Object)
@@ -220,9 +228,13 @@ public sealed class UpdateService
             {
                 checksum = url;
             }
+            else if (name.Equals("1CBaseManager-x86.sha256.txt", StringComparison.OrdinalIgnoreCase))
+            {
+                x86Checksum = url;
+            }
         }
 
-        return (x64, x86, checksum);
+        return (x64, x86, checksum, x86Checksum);
     }
 
     private static string? readString(JsonElement element, string property)
