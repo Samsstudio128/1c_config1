@@ -16,6 +16,7 @@ internal sealed class MainForm : Form
 
     private readonly BasesListPanel listPanel;
     private readonly SplitContainer split;
+    private readonly FlowLayoutPanel actionsPanel;
     private readonly Label configPathLabel = new() { AutoSize = true, Font = new Font("Consolas", 8.5f), ForeColor = Theme.TextSecondary };
     private readonly Label countLabel = new() { AutoSize = true, Font = new Font("Segoe UI Semibold", 9.5f), ForeColor = Theme.TextPrimary };
     private readonly Label statusLabel = new() { AutoSize = false, Font = new Font("Segoe UI Semibold", 9.5f) };
@@ -26,6 +27,7 @@ internal sealed class MainForm : Form
     private readonly UpdateService updateService = new();
     private readonly Button updateButton;
     private UpdateInfo? availableUpdate;
+    private BottomBarLayout? bottomHelper;
 
     public MainForm(ConfigStore store, IEnvironmentInfo environment, string version = "", bool autoApply = false)
     {
@@ -134,6 +136,8 @@ internal sealed class MainForm : Form
         var docsButton = Ui.Button("Инструкция", onClick: (_, _) => openDocs());
         var checkButton = Ui.Button("Проверить всё", onClick: (_, _) => showPreflight());
         updateButton = Ui.Button("Обновление", onClick: (_, _) => showUpdate());
+        // В панель НЕ добавляем: невидимая кнопка в FlowLayoutPanel остаётся
+        // в раскладке и может перекрывать соседей. Добавим при появлении обновления.
         updateButton.Visible = false;
         updateButton.BackColor = Color.FromArgb(232, 240, 254);
         updateButton.ForeColor = Theme.InfoBlue;
@@ -152,6 +156,7 @@ internal sealed class MainForm : Form
             Margin = new Padding(0),
             Height = 44,
         };
+        actionsPanel = actions;
         actions.Width = 1100;
         actions.Controls.Add(applyButton);
         actions.Controls.Add(previewButton);
@@ -159,7 +164,6 @@ internal sealed class MainForm : Form
         actions.Controls.Add(configButton);
         actions.Controls.Add(docsButton);
         actions.Controls.Add(checkButton);
-        actions.Controls.Add(updateButton);
 
         statusLabel.Height = 22;
         statusLabel.Margin = new Padding(2, 0, 0, 0);
@@ -171,51 +175,10 @@ internal sealed class MainForm : Form
         bottom.Controls.Add(actions);
         bottom.Controls.Add(statusLabel);
 
-        var layingOut = false;
-        void layoutBottom()
-        {
-            // bottom.Resize вызывается и при смене Height внутри этого метода — защита от рекурсии.
-            if (layingOut)
-            {
-                return;
-            }
-
-            layingOut = true;
-            try
-            {
-                // Внутреннее поле: 16 слева + 16 справа.
-                var width = Math.Max(200, bottom.ClientSize.Width - 32);
-                if (actions.Width != width)
-                {
-                    actions.Width = width;
-                    // Смена ширины при WrapContents перекладывает кнопки: просим
-                    // пересчитать раскладку сразу, не дожидаясь следующего события.
-                    actions.PerformLayout();
-                }
-
-                statusLabel.Width = width;
-
-                // После переноса кнопок строк может стать больше — подгоняем высоту панели,
-                // чтобы нижний ряд не обрезался и не отнимал лишнее место у списка баз.
-                var needed = actions.PreferredSize.Height + statusLabel.Height
-                             + bottom.Padding.Top + bottom.Padding.Bottom
-                             + actions.Margin.Top + actions.Margin.Bottom
-                             + statusLabel.Margin.Top + statusLabel.Margin.Bottom;
-                var target = Math.Max(60, needed);
-                if (Math.Abs(bottom.Height - target) > 1)
-                {
-                    bottom.Height = target;
-                }
-            }
-            finally
-            {
-                layingOut = false;
-            }
-        }
-
-        bottom.Resize += (_, _) => layoutBottom();
+        bottomHelper = new BottomBarLayout(bottom, actions, statusLabel);
+        bottom.Resize += (_, _) => bottomHelper?.Apply();
         // Первая раскладка — после того как форма получила настоящую ширину.
-        Shown += (_, _) => layoutBottom();
+        Shown += (_, _) => bottomHelper?.Apply();
         Controls.Add(bottom);
 
         // Основная область: список + журнал
@@ -594,8 +557,17 @@ internal sealed class MainForm : Form
             availableUpdate = info;
             log($"{info.Display}: {info.Url}");
             updateButton.Text = $"Обновление: {info.SemanticVersion}";
-            updateButton.Visible = true;
             updateButton.ForeColor = Theme.InfoBlue;
+            updateButton.Margin = new Padding(0, 0, 8, 8);
+            if (!actionsPanel.Controls.Contains(updateButton))
+            {
+                // Добавляем в конец панели только когда обновление реально есть:
+                // невидимая кнопка в FlowLayoutPanel остаётся в раскладке.
+                actionsPanel.Controls.Add(updateButton);
+            }
+
+            updateButton.Visible = true;
+            bottomHelper?.Apply();
         }
         catch
         {
