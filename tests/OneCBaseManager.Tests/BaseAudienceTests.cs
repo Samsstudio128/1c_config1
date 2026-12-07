@@ -155,14 +155,14 @@ public class BaseAudienceTests
         var commonPath = config.GetCommonListPath(env);
         Assert.True(fs.FileExists(commonPath), "Общий список должен быть создан");
 
-        var text = System.Text.Encoding.UTF8.GetString(fs.Files[commonPath]);
+        var text = fs.ReadText(commonPath);
         Assert.Contains("Для всех", text);
         Assert.DoesNotContain("Только Иванову", text);
 
         // Персональной базе положен личный список пользователя admin.
         var personalPath = service.GetUserIBasesPath(env.CurrentUserProfile);
         Assert.True(fs.FileExists(personalPath), "Персональная база должна попасть в личный список");
-        var personalText = System.Text.Encoding.UTF8.GetString(fs.Files[personalPath]);
+        var personalText = fs.ReadText(personalPath);
         Assert.Contains("Только Иванову", personalText);
     }
 
@@ -187,7 +187,7 @@ public class BaseAudienceTests
         var machineCfg = PathUtil.Combine(env.ProgramData1CStartDirectory, "1CEStart.cfg");
         if (fs.FileExists(machineCfg))
         {
-            var text = System.Text.Encoding.Unicode.GetString(fs.Files[machineCfg]);
+            var text = TextFileFormat.ReadText(fs.Files[machineCfg]);
             Assert.DoesNotContain(config.CommonListFileName, text);
         }
     }
