@@ -263,7 +263,7 @@ public class LayoutTests
             panel.PerformLayout();
 
             var list = Assert.Single(descendants(panel).OfType<ListView>());
-            UiLayout.FitColumns(list, 0.04, 0.21, 0.10, 0.33, 0.13, 0.19);
+            UiLayout.FitColumns(list, 0.04, 0.19, 0.09, 0.27, 0.11, 0.16, 0.14);
             return (list.Columns.Cast<ColumnHeader>().Sum(c => c.Width), list.ClientSize.Width);
         });
 

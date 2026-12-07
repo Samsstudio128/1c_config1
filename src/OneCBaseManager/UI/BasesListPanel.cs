@@ -33,12 +33,14 @@ internal sealed class BasesListPanel : Panel
     };
 
     private readonly List<InfoBaseEntry> bases;
+    private readonly Services.IEnvironmentInfo? environment;
 
     public event EventHandler? Changed;
 
-    public BasesListPanel(List<InfoBaseEntry> bases)
+    public BasesListPanel(List<InfoBaseEntry> bases, Services.IEnvironmentInfo? environment = null)
     {
         this.bases = bases;
+        this.environment = environment;
         BackColor = Theme.CardBack;
         Padding = new Padding(0);
 
@@ -47,13 +49,14 @@ internal sealed class BasesListPanel : Panel
         list.Columns.Add("Тип", 110);
         list.Columns.Add("Сервер / путь к базе", 380);
         list.Columns.Add("Имя на сервере", 150);
-        list.Columns.Add("Комментарий", 260);
+        list.Columns.Add("Кому", 190);
+        list.Columns.Add("Комментарий", 200);
         // Фиксированные ширины в сумме дают >1000 px и на узком окне не помещаются.
         // Пересчитываем доли при изменении размера списка.
         // Control.Shown есть только у Form, поэтому ловим создание handle (реальный размер
         // уже известен) и последующие изменения размера.
-        list.HandleCreated += (_, _) => UiLayout.FitColumns(list, 0.04, 0.21, 0.10, 0.33, 0.13, 0.19);
-        list.Resize += (_, _) => UiLayout.FitColumns(list, 0.04, 0.21, 0.10, 0.33, 0.13, 0.19);
+        list.HandleCreated += (_, _) => fitColumns();
+        list.Resize += (_, _) => fitColumns();
         list.DoubleClick += (_, _) => edit();
         list.KeyDown += (_, e) =>
         {
@@ -119,6 +122,7 @@ internal sealed class BasesListPanel : Panel
             item.SubItems.Add(entry.ModeDisplay);
             item.SubItems.Add(entry.Mode == ConnectionMode.File ? entry.FilePath : entry.Server);
             item.SubItems.Add(entry.Mode == ConnectionMode.Server ? entry.ServerBaseName : "—");
+            item.SubItems.Add(audienceText(entry));
             item.SubItems.Add(entry.Comment ?? string.Empty);
 
             if (!entry.Enabled)
@@ -134,9 +138,22 @@ internal sealed class BasesListPanel : Panel
         emptyLabel.BringToFront();
     }
 
+    /// <summary>Короткое описание аудитории для колонки «Кому».</summary>
+    private static string audienceText(InfoBaseEntry entry) => entry.Audience switch
+    {
+        BaseAudience.AllUsers => "Все (включая новых)",
+        BaseAudience.NewUsersOnly => "Только новые",
+        _ => entry.Users.Count == 0 ? "Никому (не выбрано)" : entry.Users.Count <= 2
+            ? string.Join(", ", entry.Users)
+            : $"{string.Join(", ", entry.Users.Take(2))} +{entry.Users.Count - 2}",
+    };
+
+    private void fitColumns() =>
+        UiLayout.FitColumns(list, 0.04, 0.19, 0.09, 0.27, 0.11, 0.16, 0.14);
+
     private void add()
     {
-        using var form = new BaseEditForm(null);
+        using var form = new BaseEditForm(null, environment);
         if (form.ShowDialog(FindForm()) == DialogResult.OK && form.Result is not null)
         {
             bases.Add(form.Result);
@@ -174,7 +191,7 @@ internal sealed class BasesListPanel : Panel
             return;
         }
 
-        using var form = new BaseEditForm(entry);
+        using var form = new BaseEditForm(entry, environment);
         if (form.ShowDialog(FindForm()) == DialogResult.OK && form.Result is not null)
         {
             var index = bases.IndexOf(entry);

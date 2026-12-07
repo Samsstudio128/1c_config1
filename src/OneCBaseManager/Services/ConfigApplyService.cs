@@ -1,4 +1,5 @@
 using OneCBaseManager.Config;
+using OneCBaseManager.Models;
 
 namespace OneCBaseManager.Services;
 
@@ -105,7 +106,8 @@ public sealed class ConfigApplyService
             applyCommonList(config, report, dryRun);
             applyMachineStartConfig(config, report, dryRun);
 
-            if (config.UpdateUserProfiles)
+            // Личные списки правим, если включена общая опция ИЛИ есть базы под аудитории.
+            if (config.UpdateUserProfiles || config.Bases.Any(b => b.Enabled && b.Audience != BaseAudience.AllUsers))
             {
                 foreach (var profile in DiscoverUserProfiles())
                 {
@@ -203,7 +205,10 @@ public sealed class ConfigApplyService
         }
 
         var before = doc.Serialize();
-        var result = doc.ApplyManagedEntries(config.Bases, keepForeignSections: !config.ManageCommonFile);
+        // В общий список попадают только базы «для всех» и «только новые»:
+        // персональные базы видны лишь выбранным и в общий файл не пишутся.
+        var commonBases = config.Bases.Where(b => b.IsCommon).ToList();
+        var result = doc.ApplyManagedEntries(commonBases, keepForeignSections: !config.ManageCommonFile);
         var after = doc.Serialize();
         var exists = fileSystem.FileExists(path);
 
@@ -239,7 +244,14 @@ public sealed class ConfigApplyService
 
         // Удаляем устаревшие ссылки на наши файлы (например, при смене имени файла списка).
         cfg.RemoveValuesUnder(OneCStartConfigFile.CommonInfoBasesKey, PathUtil.Combine(environment.DataDirectory, "1c-lists"));
-        cfg.AddValue(OneCStartConfigFile.CommonInfoBasesKey, commonListPath);
+
+        // Если общих баз нет (все назначены выбранным пользователям),
+        // общий список не подключаем: иначе базы стали бы видны всем.
+        if (config.Bases.Any(b => b.IsCommon))
+        {
+            cfg.AddValue(OneCStartConfigFile.CommonInfoBasesKey, commonListPath);
+        }
+
         var after = cfg.Serialize();
 
         if (string.Equals(before, after, StringComparison.Ordinal))
@@ -287,9 +299,35 @@ public sealed class ConfigApplyService
         }
 
         var before = doc.Serialize();
-        var merge = config.UpdateUserProfiles
-            ? doc.MergeMissingEntries(config.Bases)
-            : new MergeResult();
+        var profileName = PathUtil.GetFileName(profile);
+
+        // Базы, которые должен видеть ИМЕННО этот пользователь:
+        //  — «всем» и «только новым» видны и так через общий список, в личный файл их не дублируем
+        //    (кроме случая, когда общая опция UpdateUserProfiles включена — тогда дописываем все);
+        //  — персональные базы — только тем, кто отмечен в карточке базы.
+        var personal = config.Bases
+            .Where(b => b.Enabled && b.Audience == BaseAudience.SelectedUsers && b.IsVisibleFor(profileName))
+            .ToList();
+
+        var toMerge = new List<Models.InfoBaseEntry>();
+        if (config.UpdateUserProfiles)
+        {
+            // Прежнее поведение: дополняем личный список всеми базами конфигурации,
+            // но персональные базы — только «своим» пользователям.
+            toMerge.AddRange(config.Bases.Where(b => b.Enabled && b.IsVisibleFor(profileName)));
+        }
+        else
+        {
+            toMerge.AddRange(personal);
+        }
+
+        // Уникальные по имени+папке, чтобы не передавать одну базу дважды.
+        toMerge = toMerge
+            .GroupBy(b => (b.Folder ?? string.Empty) + "\\" + b.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .ToList();
+
+        var merge = doc.MergeMissingEntries(toMerge);
         var after = doc.Serialize();
 
         if (merge.HasChanges)
@@ -318,13 +356,31 @@ public sealed class ConfigApplyService
             userCfgPath = PathUtil.Combine(environment.CurrentUserAppData1CStartDirectory, "1CEStart.cfg");
         }
 
+        // Если у пользователя нет ни одной доступной базы, личные файлы не трогаем:
+        // иначе ему прописался бы общий список, и он увидел бы чужие базы.
+        var visible = config.Bases.Where(b => b.Enabled && b.IsVisibleFor(profileName)).ToList();
+        if (visible.Count == 0)
+        {
+            return;
+        }
+
         var userCfg = OneCStartConfigFile.Load(fileSystem, userCfgPath);
         var cfgBefore = userCfg.Serialize();
         var commonListPath = CommonListPath(config);
 
-        // Если общий файл для всех пользователей прописан и доступен, личная настройка не обязательна.
-        // Но она не мешает: 1С объединяет общие и личные значения CommonInfoBases.
-        userCfg.AddValue(OneCStartConfigFile.CommonInfoBasesKey, commonListPath);
+        // Ссылку на общий список прописываем только тем, кому положены общие базы:
+        // иначе пользователь, которому назначены лишь персональные базы, увидел бы все.
+        if (config.Bases.Any(b => b.Enabled && b.IsCommon && b.IsVisibleFor(profileName)))
+        {
+            // Если общий файл для всех пользователей прописан и доступен, личная настройка
+            // не обязательна. Но она не мешает: 1С объединяет общие и личные значения.
+            userCfg.AddValue(OneCStartConfigFile.CommonInfoBasesKey, commonListPath);
+        }
+        else
+        {
+            // Убираем ссылку на наш общий список, если раньше она была проставлена.
+            userCfg.RemoveValuesUnder(OneCStartConfigFile.CommonInfoBasesKey, PathUtil.Combine(environment.DataDirectory, "1c-lists"));
+        }
         var cfgAfter = userCfg.Serialize();
 
         if (!string.Equals(cfgBefore, cfgAfter, StringComparison.Ordinal))
