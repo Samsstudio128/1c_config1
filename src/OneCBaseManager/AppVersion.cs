@@ -6,7 +6,8 @@ namespace OneCBaseManager;
 /// <summary>Версия программы для заголовка окна, ключа --version и подсказок.</summary>
 public static class AppVersion
 {
-    private static readonly Regex VersionPattern = new(@"^\d+\.\d+\.\d+", RegexOptions.Compiled);
+    // Версия может приходить с префиксом тега: «v3.4.5», «1.0.0+42».
+    private static readonly Regex VersionPattern = new(@"(\d+\.\d+\.\d+)", RegexOptions.Compiled);
 
     /// <summary>Например, «1.0.0» или «1.0.0+42» (номер сборки CI).</summary>
     public static string Display => format(Assembly.GetExecutingAssembly());
@@ -29,7 +30,7 @@ public static class AppVersion
         }
 
         var match = VersionPattern.Match(raw.Trim());
-        return match.Success ? match.Value : "0.0.0";
+        return match.Success ? match.Groups[1].Value : "0.0.0";
     }
 
     private static string format(Assembly assembly)
