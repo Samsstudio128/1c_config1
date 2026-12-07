@@ -37,6 +37,7 @@ internal sealed class BaseEditForm : Form
     public BaseEditForm(InfoBaseEntry? entry)
     {
         original = entry;
+        UiLayout.Prepare(this);
         Text = entry is null ? "Новая информационная база" : "Информационная база";
         Icon = AppIcon.Value;
         StartPosition = FormStartPosition.CenterParent;

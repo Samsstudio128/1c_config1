@@ -21,5 +21,10 @@
     <SatelliteResourceLanguages>ru;en</SatelliteResourceLanguages>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Тесты раскладки создают настоящие окна (internal-классы UI). -->
+    <InternalsVisibleTo Include="1CBaseManager.Tests" />
+  </ItemGroup>
+
 
 </Project>

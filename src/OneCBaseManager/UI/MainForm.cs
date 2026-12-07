@@ -15,9 +15,10 @@ internal sealed class MainForm : Form
     private AppConfig config;
 
     private readonly BasesListPanel listPanel;
+    private readonly SplitContainer split;
     private readonly Label configPathLabel = new() { AutoSize = true, Font = new Font("Consolas", 8.5f), ForeColor = Theme.TextSecondary };
     private readonly Label countLabel = new() { AutoSize = true, Font = new Font("Segoe UI Semibold", 9.5f), ForeColor = Theme.TextPrimary };
-    private readonly Label statusLabel = new() { AutoSize = true, Font = new Font("Segoe UI Semibold", 9.5f) };
+    private readonly Label statusLabel = new() { AutoSize = false, Font = new Font("Segoe UI Semibold", 9.5f) };
     private readonly Button applyButton;
     private readonly Button previewButton;
     private readonly ToolTip toolTip = new();
@@ -32,11 +33,16 @@ internal sealed class MainForm : Form
         this.environment = environment;
         config = loadConfig();
 
+        // Размерности ниже заданы для 96 DPI (100 %), дальше WinForms масштабирует сам.
+        UiLayout.Prepare(this);
+
         Text = "Менеджер баз 1С — подключение баз всем пользователям"
                + (string.IsNullOrWhiteSpace(version) ? string.Empty : $"  (v{version})");
         Icon = AppIcon.Value;
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(1024, 660);
+        // 1024×660 при масштабе 125–150 % превращались в 1280–1536 px и не влезали
+        // на ноутбуки: окно обрезалось снизу. Минимум скромнее — раскладки перенесутся.
+        MinimumSize = new Size(860, 560);
         Size = new Size(1180, 740);
         Font = Theme.BaseFont;
         BackColor = Theme.PageBack;
@@ -56,8 +62,12 @@ internal sealed class MainForm : Form
             Text = "Подключение информационных баз всем пользователям компьютера или терминального сервера",
             Font = new Font("Segoe UI", 9.75f),
             ForeColor = Color.FromArgb(255, 224, 224),
-            AutoSize = true,
+            // AutoSize несовместим с растягиванием по якорю: ширину задаём в Resize.
+            AutoSize = false,
+            Height = 24,
             Location = new Point(24, 52),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            AutoEllipsis = true,
         };
         var adminLabel = new Label
         {
@@ -74,6 +84,13 @@ internal sealed class MainForm : Form
         header.Controls.Add(title);
         header.Controls.Add(subtitle);
         header.Controls.Add(adminLabel);
+        // Плашка прав прижата к правому краю и не уезжает под подзаголовок;
+        // подзаголовок занимает всё место левее неё.
+        header.Resize += (_, _) =>
+        {
+            adminLabel.Left = Math.Max(title.Right + 16, header.ClientSize.Width - adminLabel.Width - 20);
+            subtitle.Width = Math.Max(180, adminLabel.Left - subtitle.Left - 16);
+        };
         if (!environment.IsElevated)
         {
             toolTip.SetToolTip(adminLabel, "Нажмите, чтобы перезапустить программу с правами администратора (UAC). Нужно для записи в ProgramData и профили пользователей.");
@@ -82,8 +99,25 @@ internal sealed class MainForm : Form
 
         Controls.Add(header);
 
-        // Нижняя панель действий
-        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 70, BackColor = Theme.CardBack, Padding = new Padding(16, 12, 16, 12) };
+        // Нижняя панель действий.
+        // Раньше кнопки стояли на фиксированных X-координатах (330, 460, 570, …).
+        // Шрифты в пунктах растут вместе с масштабом Windows (125–150 %), а координаты — нет,
+        // поэтому кнопки наезжали друг на друга, а подпись статуса уходила под них.
+        // Теперь кнопки в FlowLayoutPanel (переносятся на новую строку при нехватке ширины),
+        // а статус — отдельной строкой снизу: он не отнимает ширину у кнопок и не наезжает.
+        var bottom = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            AutoSize = false,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            BackColor = Theme.CardBack,
+            Padding = new Padding(16, 10, 16, 8),
+            Margin = new Padding(0),
+            Height = 88,
+        };
+
         applyButton = Ui.PrimaryButton(
             environment.IsElevated
                 ? "  Применить для всех пользователей  "
@@ -92,39 +126,100 @@ internal sealed class MainForm : Form
         applyButton.Font = new Font("Segoe UI Semibold", 10.5f);
         applyButton.AutoSize = true;
         applyButton.Padding = new Padding(18, 9, 18, 9);
-        applyButton.Location = new Point(16, 12);
+        applyButton.Margin = new Padding(0, 0, 8, 8);
+
         previewButton = Ui.Button("Предпросмотр", onClick: (_, _) => apply(dryRun: true));
-        previewButton.Location = new Point(330, 14);
         var settingsButton = Ui.Button("Настройки…", onClick: (_, _) => openSettings());
-        settingsButton.Location = new Point(460, 14);
         var configButton = Ui.Button("Открыть config.json", onClick: (_, _) => openConfigFile());
-        configButton.Location = new Point(570, 14);
         var docsButton = Ui.Button("Инструкция", onClick: (_, _) => openDocs());
-        docsButton.Location = new Point(720, 14);
         var checkButton = Ui.Button("Проверить всё", onClick: (_, _) => showPreflight());
-        checkButton.Location = new Point(850, 14);
         updateButton = Ui.Button("Обновление", onClick: (_, _) => showUpdate());
         updateButton.Visible = false;
-        updateButton.Location = new Point(980, 14);
         updateButton.BackColor = Color.FromArgb(232, 240, 254);
         updateButton.ForeColor = Theme.InfoBlue;
-        statusLabel.Location = new Point(810, 18);
-        statusLabel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        statusLabel.Text = environment.IsElevated ? "Готово" : "Запустите от имени администратора";
+        foreach (var button in new[] { previewButton, settingsButton, configButton, docsButton, checkButton, updateButton })
+        {
+            button.Margin = new Padding(0, 0, 8, 8);
+        }
+
+        // WrapContents переносит кнопки только при ОГРАНИЧЕННОЙ ширине, поэтому ширину
+        // задаёт bottom.Resize, а высоту считает AutoSize.
+        var actions = new FlowLayoutPanel
+        {
+            AutoSize = false,
+            WrapContents = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            Margin = new Padding(0),
+            Height = 44,
+        };
+        actions.Width = 1100;
+        actions.Controls.Add(applyButton);
+        actions.Controls.Add(previewButton);
+        actions.Controls.Add(settingsButton);
+        actions.Controls.Add(configButton);
+        actions.Controls.Add(docsButton);
+        actions.Controls.Add(checkButton);
+        actions.Controls.Add(updateButton);
+
+        statusLabel.Height = 22;
+        statusLabel.Margin = new Padding(2, 0, 0, 0);
+        statusLabel.TextAlign = ContentAlignment.MiddleLeft;
+        statusLabel.AutoSize = false;
+        statusLabel.Text = environment.IsElevated ? "Готово" : "⚠ Запустите программу от имени администратора";
         statusLabel.ForeColor = environment.IsElevated ? Theme.Success : Theme.Warning;
-        bottom.Controls.Add(applyButton);
-        bottom.Controls.Add(previewButton);
-        bottom.Controls.Add(settingsButton);
-        bottom.Controls.Add(configButton);
-        bottom.Controls.Add(docsButton);
-        bottom.Controls.Add(checkButton);
-        bottom.Controls.Add(updateButton);
+
+        bottom.Controls.Add(actions);
         bottom.Controls.Add(statusLabel);
-        bottom.Resize += (_, _) => statusLabel.Left = bottom.Width - statusLabel.Width - 20;
+
+        var layingOut = false;
+        void layoutBottom()
+        {
+            // bottom.Resize вызывается и при смене Height внутри этого метода — защита от рекурсии.
+            if (layingOut)
+            {
+                return;
+            }
+
+            layingOut = true;
+            try
+            {
+                // Внутреннее поле: 16 слева + 16 справа.
+                var width = Math.Max(200, bottom.ClientSize.Width - 32);
+                if (actions.Width != width)
+                {
+                    actions.Width = width;
+                    // Смена ширины при WrapContents перекладывает кнопки: просим
+                    // пересчитать раскладку сразу, не дожидаясь следующего события.
+                    actions.PerformLayout();
+                }
+
+                statusLabel.Width = width;
+
+                // После переноса кнопок строк может стать больше — подгоняем высоту панели,
+                // чтобы нижний ряд не обрезался и не отнимал лишнее место у списка баз.
+                var needed = actions.PreferredSize.Height + statusLabel.Height
+                             + bottom.Padding.Top + bottom.Padding.Bottom
+                             + actions.Margin.Top + actions.Margin.Bottom
+                             + statusLabel.Margin.Top + statusLabel.Margin.Bottom;
+                var target = Math.Max(60, needed);
+                if (Math.Abs(bottom.Height - target) > 1)
+                {
+                    bottom.Height = target;
+                }
+            }
+            finally
+            {
+                layingOut = false;
+            }
+        }
+
+        bottom.Resize += (_, _) => layoutBottom();
+        // Первая раскладка — после того как форма получила настоящую ширину.
+        Shown += (_, _) => layoutBottom();
         Controls.Add(bottom);
 
         // Основная область: список + журнал
-        var split = new SplitContainer
+        split = new SplitContainer
         {
             Dock = DockStyle.Fill,
             Orientation = Orientation.Horizontal,
@@ -136,13 +231,30 @@ internal sealed class MainForm : Form
         split.BringToFront();
 
         var listCard = new Panel { Dock = DockStyle.Fill, BackColor = Theme.CardBack, Padding = new Padding(1) };
-        var listHeader = new Panel { Dock = DockStyle.Top, Height = 38, BackColor = Theme.CardBack, Padding = new Padding(12, 0, 12, 0) };
-        countLabel.Location = new Point(12, 11);
-        configPathLabel.Location = new Point(220, 12);
-        configPathLabel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        listHeader.Controls.Add(countLabel);
-        listHeader.Controls.Add(configPathLabel);
-        listHeader.Resize += (_, _) => configPathLabel.Left = Math.Max(220, listHeader.Width - configPathLabel.Width - 16);
+        var listHeader = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 38,
+            ColumnCount = 2,
+            BackColor = Theme.CardBack,
+            Padding = new Padding(12, 0, 12, 0),
+        };
+        listHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        listHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        countLabel.AutoSize = false;
+        countLabel.Height = 30;
+        countLabel.Margin = new Padding(0, 6, 16, 0);
+        countLabel.TextAlign = ContentAlignment.MiddleLeft;
+        // Путь к config.json не должен наезжать на счётчик баз: он занимает остаток
+        // строки и обрезается многоточием.
+        configPathLabel.AutoSize = false;
+        configPathLabel.Height = 30;
+        configPathLabel.Margin = new Padding(0, 6, 0, 0);
+        configPathLabel.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        configPathLabel.TextAlign = ContentAlignment.MiddleRight;
+        configPathLabel.AutoEllipsis = true;
+        listHeader.Controls.Add(countLabel, 0, 0);
+        listHeader.Controls.Add(configPathLabel, 1, 0);
         listPanel = new BasesListPanel(config.Bases) { Dock = DockStyle.Fill };
         listPanel.Changed += (_, _) => onListChanged();
         listCard.Controls.Add(listPanel);
@@ -150,8 +262,25 @@ internal sealed class MainForm : Form
         split.Panel1.Controls.Add(listCard);
 
         var logCard = new Panel { Dock = DockStyle.Fill, BackColor = Theme.CardBack, Padding = new Padding(1) };
-        var logHeader = new Panel { Dock = DockStyle.Top, Height = 32, BackColor = Theme.CardBack, Padding = new Padding(12, 0, 8, 0) };
-        var logTitle = new Label { Text = "Журнал", Font = new Font("Segoe UI Semibold", 9.5f), AutoSize = true, Location = new Point(12, 8) };
+        var logHeader = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 34,
+            ColumnCount = 2,
+            BackColor = Theme.CardBack,
+            Padding = new Padding(12, 0, 8, 0),
+        };
+        logHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        logHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var logTitle = new Label
+        {
+            Text = "Журнал",
+            Font = new Font("Segoe UI Semibold", 9.5f),
+            AutoSize = false,
+            Height = 26,
+            Margin = new Padding(0, 4, 8, 0),
+            TextAlign = ContentAlignment.MiddleLeft,
+        };
         logBox = new TextBox
         {
             Dock = DockStyle.Fill,
@@ -164,16 +293,23 @@ internal sealed class MainForm : Form
             ForeColor = Theme.TextPrimary,
             WordWrap = false,
         };
+        // «Очистить» прижимается к правому краю: раньше фиксированные X=100 и ширина
+        // заголовка в пунктах «наезжали» друг на друга при масштабе 125–150 %.
         var clearLog = Ui.Button("Очистить", onClick: (_, _) => logBox.Clear());
         clearLog.AutoSize = false;
-        clearLog.Height = 24;
-        clearLog.Location = new Point(100, 4);
-        logHeader.Controls.Add(logTitle);
-        logHeader.Controls.Add(clearLog);
+        clearLog.Width = 110;
+        clearLog.Height = 26;
+        clearLog.Margin = new Padding(0, 4, 0, 0);
+        clearLog.Anchor = AnchorStyles.Right;
+        logHeader.Controls.Add(logTitle, 0, 0);
+        logHeader.Controls.Add(clearLog, 1, 0);
         logCard.Controls.Add(logBox);
         logCard.Controls.Add(logHeader);
         split.Panel2.Controls.Add(logCard);
         split.SplitterDistance = 330;
+        split.Resize += (_, _) => UiLayout.ClampSplitter(split);
+        // Окно могло быть уменьшено под экран: держим разделитель в допустимых пределах.
+        Shown += (_, _) => UiLayout.ClampSplitter(split);
 
         listPanel.Refresh(config.Bases);
         updateCounters();
@@ -347,10 +483,6 @@ internal sealed class MainForm : Form
 
         statusLabel.Text = report.Errors.Count > 0 ? "Ошибка" : dryRun ? "Предпросмотр готов" : "Применено";
         statusLabel.ForeColor = report.Errors.Count > 0 ? Theme.Error : Theme.Success;
-        if (statusLabel.Parent is { } statusParent)
-        {
-            statusLabel.Left = statusParent.Width - statusLabel.Width - 20;
-        }
 
         var logText = logBox.Text[logStart..];
         store.Log("=== " + (dryRun ? "Предпросмотр" : "Применение") + " ===");

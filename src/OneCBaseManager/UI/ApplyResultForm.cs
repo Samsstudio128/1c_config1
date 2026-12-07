@@ -9,6 +9,7 @@ internal sealed class ApplyResultForm : Form
 {
     public ApplyResultForm(ApplyReport report, bool dryRun, string logText)
     {
+        UiLayout.Prepare(this);
         Text = dryRun ? "Предпросмотр изменений" : "Результат применения";
         Icon = AppIcon.Value;
         StartPosition = FormStartPosition.CenterParent;

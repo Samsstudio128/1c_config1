@@ -48,6 +48,12 @@ internal sealed class BasesListPanel : Panel
         list.Columns.Add("Сервер / путь к базе", 380);
         list.Columns.Add("Имя на сервере", 150);
         list.Columns.Add("Комментарий", 260);
+        // Фиксированные ширины в сумме дают >1000 px и на узком окне не помещаются.
+        // Пересчитываем доли при изменении размера списка.
+        // Control.Shown есть только у Form, поэтому ловим создание handle (реальный размер
+        // уже известен) и последующие изменения размера.
+        list.HandleCreated += (_, _) => UiLayout.FitColumns(list, 0.04, 0.21, 0.10, 0.33, 0.13, 0.19);
+        list.Resize += (_, _) => UiLayout.FitColumns(list, 0.04, 0.21, 0.10, 0.33, 0.13, 0.19);
         list.DoubleClick += (_, _) => edit();
         list.KeyDown += (_, e) =>
         {
@@ -77,15 +83,16 @@ internal sealed class BasesListPanel : Panel
         toolbar.Controls.Add(Ui.Button("Вниз", onClick: (_, _) => move(1)));
         toolbar.Controls.Add(Ui.Button("Проверить доступность", onClick: (_, _) => checkSelected()));
 
+        // AutoSize по высоте: при масштабе 150 % текст подсказки занимает 2 строки,
+        // и фиксированные 34 px обрезали вторую.
         var hint = new Label
         {
             Dock = DockStyle.Bottom,
-            AutoSize = false,
-            Height = 34,
+            AutoSize = true,
             Text = "Двойной щелчок по строке — редактировать. Клавиша Delete — удалить. Порядок в списке — порядок баз в окне запуска 1С.",
             Font = new Font("Segoe UI", 8.75f),
             ForeColor = Theme.TextSecondary,
-            Padding = new Padding(12, 0, 0, 6),
+            Padding = new Padding(12, 4, 12, 6),
             BackColor = Theme.CardBack,
         };
 
@@ -206,7 +213,8 @@ internal sealed class BasesListPanel : Panel
 
         var index = bases.IndexOf(entry);
         var target = index + delta;
-        if (index < 0 || target < 0 || target >= bases.Count)
+        // Проверка диапазона ДО swap: при index < 0 обращение bases[index] бросило бы исключение.
+        if (index < 0 || target < 0 || target >= bases.Count || target >= list.Items.Count)
         {
             return;
         }
