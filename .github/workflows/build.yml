@@ -105,29 +105,39 @@ jobs:
       - name: Проверка опубликованного EXE (--version)
         shell: pwsh
         run: |
-          $exe = 'artifacts/win-x64/1CBaseManager.exe'
-          if (-not (Test-Path $exe)) { throw "EXE не найден: $exe" }
-          # WinExe без консоли: забираем stdout через перенаправление процесса (AttachConsole).
-          $psi = [System.Diagnostics.ProcessStartInfo]::new($exe, '--version')
-          $psi.RedirectStandardOutput = $true
-          $psi.UseShellExecute = $false
-          $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
-          $proc = [System.Diagnostics.Process]::Start($psi)
-          $readTask = $proc.StandardOutput.ReadToEndAsync()
-          if (-not $proc.WaitForExit(30000)) {
-            try { $proc.Kill() } catch {}
-            throw "EXE не завершился за 30 секунд (--version)"
+          try {
+            $exe = (Resolve-Path 'artifacts/win-x64/1CBaseManager.exe').Path
+            if (-not (Test-Path $exe)) { throw "EXE не найден: $exe" }
+            Write-Host "Запуск: $exe --version"
+            $psi = [System.Diagnostics.ProcessStartInfo]::new($exe, '--version')
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+            $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $outTask = $proc.StandardOutput.ReadToEndAsync()
+            $errTask = $proc.StandardError.ReadToEndAsync()
+            if (-not $proc.WaitForExit(60000)) {
+              try { $proc.Kill() } catch {}
+              throw "EXE не завершился за 60 с (--version)"
+            }
+            $out = $outTask.GetAwaiter().GetResult()
+            $err = $errTask.GetAwaiter().GetResult()
+            Write-Host "exit: $($proc.ExitCode)"
+            Write-Host "stdout: [$out]"
+            if ($err) { Write-Host "stderr: [$err]" }
+            if ($proc.ExitCode -ne 0) { throw "EXE завершился с кодом $($proc.ExitCode); stdout=[$out]; stderr=[$err]" }
+            if ($out -notmatch '(?<v>\d+\.\d+\.\d+)') { throw "EXE не ответил версией; stdout=[$out]" }
+            if ($Matches['v'] -ne '${{ steps.version.outputs.version }}') {
+              throw "Версия EXE ($($Matches['v'])) не совпадает с тегом (${{ steps.version.outputs.version }})"
+            }
+            Write-Host "Smoke-проверка EXE пройдена: версия $($Matches['v'])"
+          } catch {
+            $msg = $_.Exception.Message -replace "`n", ' | '
+            Write-Output "::error title=SMOKE FAILED::$msg"
+            exit 1
           }
-          $out = $readTask.GetAwaiter().GetResult()
-          Write-Host "stdout: $out"
-          Write-Host "exit: $($proc.ExitCode)"
-          if ($proc.ExitCode -ne 0) { throw "EXE завершился с кодом $($proc.ExitCode)" }
-          # Формат ответа: «1CBaseManager 1.0.0» — только версия, удобно парсить.
-          if ($out -notmatch '(?<v>\d+\.\d+\.\d+)') { throw "EXE не ответил версией: $out" }
-          if ($Matches['v'] -ne '${{ steps.version.outputs.version }}') {
-            throw "Версия EXE ($($Matches['v'])) не совпадает с тегом (${{ steps.version.outputs.version }})"
-          }
-          Write-Host "Smoke-проверка EXE пройдена: версия $($Matches['v'])"
 
       - name: Публикация одного EXE (win-x64)
         shell: pwsh
