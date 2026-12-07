@@ -380,12 +380,14 @@ public sealed class V8iDocument
             return ConnectionMode.Other;
         }
 
+        // Наличие Srvr= или Ref= (даже с пустым значением) означает клиент-серверную запись:
+        // пустые поля должны отсекаться валидацией, а не превращать базу в «прочий тип».
         var srvMatch = SrvrPattern.Match(connect);
         var refMatch = RefPattern.Match(connect);
-        if (srvMatch.Success && refMatch.Success)
+        if (srvMatch.Success || refMatch.Success)
         {
-            server = srvMatch.Groups["v"].Value.Trim();
-            serverBase = refMatch.Groups["v"].Value.Trim();
+            server = srvMatch.Success ? srvMatch.Groups["v"].Value.Trim() : string.Empty;
+            serverBase = refMatch.Success ? refMatch.Groups["v"].Value.Trim() : string.Empty;
             return ConnectionMode.Server;
         }
 

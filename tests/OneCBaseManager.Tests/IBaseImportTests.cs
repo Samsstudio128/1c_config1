@@ -147,3 +147,32 @@ public class V8iEmptyConnectTests
         Assert.Equal(OneCBaseManager.Models.ConnectionMode.Other, entry.Mode);
     }
 }
+
+public class V8iPartialConnectTests
+{
+    [Fact]
+    public void SrvrWithoutRef_IsServerModeAndInvalid()
+    {
+        var entry = Assert.Single(V8iDocument.Parse("""
+            [Только сервер]
+            Connect=Srvr="srv-1c";
+            """).Entries);
+
+        Assert.Equal(OneCBaseManager.Models.ConnectionMode.Server, entry.Mode);
+        Assert.Equal("srv-1c", entry.Server);
+        Assert.NotEmpty(entry.Validate());
+    }
+
+    [Fact]
+    public void RefWithoutSrvr_IsServerModeAndInvalid()
+    {
+        var entry = Assert.Single(V8iDocument.Parse("""
+            [Только Ref]
+            Connect=Ref="buh";
+            """).Entries);
+
+        Assert.Equal(OneCBaseManager.Models.ConnectionMode.Server, entry.Mode);
+        Assert.Equal("buh", entry.ServerBaseName);
+        Assert.NotEmpty(entry.Validate());
+    }
+}
