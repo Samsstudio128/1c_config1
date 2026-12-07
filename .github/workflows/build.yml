@@ -1,0 +1,190 @@
+# Автосборка «Менеджер баз 1С» (1CBaseManager).
+#
+# Что делает:
+#   1. Собирает решение и прогоняет автотесты (Linux-раннер, Windows-таргет компилируется).
+#   2. Публикует одиночный EXE (win-x64, self-contained) — работает на Windows без .NET.
+#   3. На каждый пуш в main кладёт EXE в релиз с тегом latest (постоянная ссылка для скачивания).
+#   4. На тег вида v1.2.3 создаёт версионный релиз с артефактами.
+#
+# Документация: docs/DEVELOPMENT.md, журнал изменений: docs/CHANGELOG.md.
+
+name: Сборка и EXE
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Опубликовать релиз latest после сборки'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  DOTNET_VERSION: '8.0.x'
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 'true'
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Сборка и тесты
+    runs-on: windows-latest
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Установить .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Версия и номер сборки
+        id: version
+        shell: pwsh
+        run: |
+          $version = '1.0.0'
+          if ($env:GITHUB_REF -match '^refs/tags/v(?<v>\d+\.\d+\.\d+)') { $version = $Matches['v'] }
+          $build = if ($env:GITHUB_RUN_NUMBER) { $env:GITHUB_RUN_NUMBER } else { '0' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "build=$build" >> $env:GITHUB_OUTPUT
+          Write-Host "Версия: $version (сборка $build)"
+
+      - name: Восстановить зависимости
+        run: dotnet restore 1CBaseManager.sln
+
+      - name: Собрать
+        run: dotnet build 1CBaseManager.sln -c Release --no-restore -p:Version=${{ steps.version.outputs.version }} -p:ContinuousIntegrationBuild=true
+
+      - name: Автотесты
+        run: dotnet test 1CBaseManager.sln -c Release --no-build --logger "trx;LogFileName=tests.trx" --results-directory TestResults
+
+      - name: Отчёт тестов в Actions
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults
+          retention-days: 14
+
+      - name: Публикация одного EXE (win-x64)
+        shell: pwsh
+        run: |
+          $out = 'artifacts/win-x64'
+          dotnet publish src/OneCBaseManager/OneCBaseManager.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=none -p:DebugSymbols=false `
+            -p:Version=${{ steps.version.outputs.version }} `
+            -p:InformationalVersion=${{ steps.version.outputs.version }}+${{ steps.version.outputs.build }} `
+            -o $out
+          New-Item -ItemType Directory -Force -Path artifacts/package | Out-Null
+          Copy-Item "$out/1CBaseManager.exe" 'artifacts/package/1CBaseManager.exe'
+          Copy-Item 'docs/GUIDE.md' 'artifacts/package/ИНСТРУКЦИЯ.md' -ErrorAction SilentlyContinue
+          Copy-Item 'samples/config.example.json' 'artifacts/package/config.example.json' -ErrorAction SilentlyContinue
+          $hash = (Get-FileHash 'artifacts/package/1CBaseManager.exe' -Algorithm SHA256).Hash
+          "$hash  1CBaseManager.exe" | Out-File -Encoding utf8 'artifacts/package/1CBaseManager.sha256.txt'
+          Write-Host "SHA256: $hash"
+
+      - name: Артефакты сборки
+        uses: actions/upload-artifact@v4
+        with:
+          name: 1CBaseManager-win-x64
+          path: |
+            artifacts/package/1CBaseManager.exe
+            artifacts/package/1CBaseManager.sha256.txt
+            artifacts/package/ИНСТРУКЦИЯ.md
+            artifacts/package/config.example.json
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Краткое описание сборки
+        shell: pwsh
+        run: |
+          @"
+          ### Менеджер баз 1С — сборка ${{ steps.version.outputs.version }}
+          - EXE: ``1CBaseManager.exe`` (Windows x64, без установки .NET)
+          - SHA256: ``$(Get-Content artifacts/package/1CBaseManager.sha256.txt | ForEach-Object { $_.Split(' ')[0] })``
+          - Скачать: вкладка **Actions → эта сборка → Artifacts**, либо Release **latest**
+          "@ >> $env:GITHUB_STEP_SUMMARY
+
+  release-latest:
+    name: Релиз latest
+    needs: build
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Скачать собранные артефакты
+        uses: actions/download-artifact@v4
+        with:
+          name: 1CBaseManager-win-x64
+          path: artifacts
+
+      - name: Собрать zip
+        run: |
+          cd artifacts
+          zip -9 "1CBaseManager-win-x64.zip" 1CBaseManager.exe 1CBaseManager.sha256.txt ИНСТРУКЦИЯ.md config.example.json
+
+      - name: Публикация (тег latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "Последняя сборка (latest)"
+          body: |
+            Автоматическая сборка из ветки main (коммит ${{ github.sha }}).
+            Скачайте `1CBaseManager.exe` и запустите от имени администратора.
+            Подробности — в `ИНСТРУКЦИЯ.md` и `docs/GUIDE.md`.
+          files: |
+            artifacts/1CBaseManager.exe
+            artifacts/1CBaseManager.sha256.txt
+            artifacts/ИНСТРУКЦИЯ.md
+            artifacts/config.example.json
+            artifacts/1CBaseManager-win-x64.zip
+          make_latest: true
+
+  release-tag:
+    name: Релиз по тегу
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Скачать собранные артефакты
+        uses: actions/download-artifact@v4
+        with:
+          name: 1CBaseManager-win-x64
+          path: artifacts
+
+      - name: Публикация релиза
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Менеджер баз 1С ${{ github.ref_name }}"
+          body: |
+            Релиз ${{ github.ref_name }}.
+            EXE для Windows x64, не требует установленного .NET.
+          files: |
+            artifacts/1CBaseManager.exe
+            artifacts/1CBaseManager.sha256.txt
+            artifacts/ИНСТРУКЦИЯ.md
+            artifacts/config.example.json

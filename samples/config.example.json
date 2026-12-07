@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "commonListFileName": "1CBaseManager.v8i",
+  "updateUserProfiles": true,
+  "manageCommonFile": true,
+  "createBackups": true,
+  "commonListEncoding": "Utf8Bom",
+  "bases": [
+    {
+      "name": "Бухгалтерия (рабочая)",
+      "id": "00000000-0000-0000-0000-000000000001",
+      "mode": "Server",
+      "server": "srv-1c",
+      "serverBaseName": "buh",
+      "filePath": "",
+      "folder": null,
+      "rawConnect": null,
+      "extra": {},
+      "enabled": true,
+      "comment": "Клиент-серверная база: сервер кластера и имя базы на сервере (Ref)"
+    },
+    {
+      "name": "Зарплата",
+      "id": "00000000-0000-0000-0000-000000000002",
+      "mode": "Server",
+      "server": "srv-1c:1541",
+      "serverBaseName": "zik",
+      "filePath": "",
+      "folder": "Производство",
+      "rawConnect": null,
+      "extra": {},
+      "enabled": true,
+      "comment": "Порт кластера указан явно; база в группе дерева «Производство»"
+    },
+    {
+      "name": "Файловая база",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "mode": "File",
+      "server": "",
+      "serverBaseName": "",
+      "filePath": "\\\\server\\1c\\bases\\buh",
+      "folder": null,
+      "rawConnect": null,
+      "extra": {},
+      "enabled": true,
+      "comment": "Файловая база: UNC-путь к каталогу с файлом 1Cv8.1CD"
+    },
+    {
+      "name": "Старая база (не подключается)",
+      "id": "00000000-0000-0000-0000-000000000004",
+      "mode": "Server",
+      "server": "old-srv",
+      "serverBaseName": "old",
+      "filePath": "",
+      "folder": null,
+      "rawConnect": null,
+      "extra": {},
+      "enabled": false,
+      "comment": "enabled=false — база остаётся в конфигурации, но не попадает в списки 1С"
+    }
+  ]
+}
