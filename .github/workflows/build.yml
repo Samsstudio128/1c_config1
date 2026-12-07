@@ -70,6 +70,29 @@ jobs:
       - name: Автотесты
         run: dotnet test 1CBaseManager.sln -c Release --no-build --logger "trx;LogFileName=tests.trx" --results-directory TestResults
 
+      - name: Провалившиеся тесты в аннотациях
+        if: failure()
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem TestResults -Filter *.trx -Recurse -ErrorAction SilentlyContinue
+          if (-not $files) { Write-Output "::error::Файлы результатов тестов не найдены"; exit 0 }
+          foreach ($f in $files) {
+            [xml]$trx = Get-Content $f.FullName
+            $nsm = New-Object System.Xml.XmlNamespaceManager($trx.NameTable)
+            $nsm.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
+            foreach ($r in $trx.SelectNodes('//t:UnitTestResult[@outcome="Failed"]', $nsm)) {
+              $name = [string]$r.testName
+              $msg = [string]$r.Output.ErrorInfo.Message
+              if (-not $msg) { $msg = 'нет сообщения' }
+              if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
+              $msg = ($msg -replace "`r?`n", ' | ') -replace '%', '%25'
+              Write-Output "::error title=TEST FAILED: $name::$msg"
+            }
+            foreach ($r in $trx.SelectNodes('//t:UnitTestResult[@outcome="Error"]', $nsm)) {
+              Write-Output "::error title=TEST ERROR: $([string]$r.testName)::Ошибка выполнения теста"
+            }
+          }
+
       - name: Отчёт тестов в Actions
         if: always()
         uses: actions/upload-artifact@v5
