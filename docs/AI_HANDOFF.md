@@ -19,6 +19,11 @@
 
 ## v1.2.0 (ветка `arena/8beb4853-1c-config1`, PR #7)
 
+**Пост-фикс после первого прогона:** см. запись «починка тестов версий» в CHANGELOG.
+Коротко: `AppVersion.ToSemantic` понимает префикс `1CBaseManager `, `UpdateService.ParseRelease`
+не бросает на не-JSON, текущая версия нормализуется перед сравнением; ожидания в
+`CompareVersions_Works` были неверными (1.0.0 < 1.1.0) — тест правили, не реализацию.
+
 **Внимание:** GitHub Actions 2025-12-07 19:29–19:42 UTC был в `major_outage` (инцидент 53t083fsgv4t).
 Если видите `startup_failure` без job'ов или вечный `queued` — сначала проверьте
 <https://www.githubstatus.com>, а не YAML. Признаки: `startup_failure` у всех workflow сразу.
