@@ -1,0 +1,56 @@
+# Проверка, что тег latest указывает на актуальный релиз latest.
+# Зачем: softprops/action-gh-release при существующем теге latest обновляет файлы релиза,
+# но сам тег не переставляет. Этот workflow сравнивает коммит тега latest с релизом и
+# пересоздаёт тег, если он отстал. Документация: docs/AI_HANDOFF.md (раздел про релизы).
+
+name: Проверка тега latest
+
+on:
+  workflow_run:
+    workflows: ['Сборка и EXE']
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Тег latest актуален
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Сравнить тег latest с релизом
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          MAIN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          sha="${MAIN_SHA:-$(gh api "repos/$REPO/commits/main" --jq .sha)}"
+          echo "Коммит main: $sha"
+
+          release_exists=$(gh api "repos/$REPO/releases/tags/latest" --jq .tag_name 2>/dev/null || true)
+          if [ -z "$release_exists" ]; then
+            echo "::warning::Релиз latest ещё не создан — пропускаем"
+            exit 0
+          fi
+
+          tag_sha=$(gh api "repos/$REPO/git/ref/tags/latest" --jq .object.sha 2>/dev/null || true)
+          echo "Тег latest -> $tag_sha"
+
+          if [ "$tag_sha" = "$sha" ]; then
+            echo "Тег latest уже указывает на актуальный коммит."
+            exit 0
+          fi
+
+          echo "Тег latest отстал — пересоздаём."
+          gh api --method DELETE "repos/$REPO/git/refs/tags/latest" || true
+          gh api --method POST "repos/$REPO/git/refs" \
+            -f ref=refs/tags/latest -f sha="$sha" >/dev/null
+          echo "::notice::Тег latest переставлен на $sha"
+          gh api "repos/$REPO/git/ref/tags/latest" --jq '.object.sha' | xargs -I{} echo "Проверка: latest -> {}"

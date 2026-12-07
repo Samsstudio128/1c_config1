@@ -73,6 +73,12 @@ Workflow **«Сборка и EXE»**:
 4. Новый пользовательский сценарий — отразить в `docs/GUIDE.md` и `docs/CHANGELOG.md`.
 5. После изменений — `dotnet test` и обновление `docs/CHANGELOG.md`.
 
+## Тег latest
+
+Релиз `latest` пересоздаётся на каждый пуш в main. Тег `latest` автоматически **не** двигается
+(ограничение action-gh-release) — его синхронизирует workflow «Проверка тега latest»
+после успешной сборки. При расхождении проверяйте вкладку Actions → «Проверка тега latest».
+
 ## Как выпустить новую версию
 
 1. Обновите `<Version>` в `src/OneCBaseManager/OneCBaseManager.csproj` (опционально; CI берёт версию из тега).
