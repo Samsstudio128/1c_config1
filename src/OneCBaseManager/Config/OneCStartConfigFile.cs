@@ -19,7 +19,7 @@ public sealed class OneCStartConfigFile
     private TextEncodingKind? sourceEncoding;
 
     public static string DefaultPath(IEnvironmentInfo env) =>
-        Path.Combine(env.ProgramData1CStartDirectory, "1CEStart.cfg");
+        System.IO.Path.Combine(env.ProgramData1CStartDirectory, "1CEStart.cfg");
 
     public bool Exists { get; private set; }
 

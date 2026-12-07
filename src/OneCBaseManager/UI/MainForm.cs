@@ -278,7 +278,10 @@ internal sealed class MainForm : Form
 
         statusLabel.Text = report.Errors.Count > 0 ? "Ошибка" : dryRun ? "Предпросмотр готов" : "Применено";
         statusLabel.ForeColor = report.Errors.Count > 0 ? Theme.Error : Theme.Success;
-        statusLabel.Left = statusLabel.Parent!.Width - statusLabel.Width - 20;
+        if (statusLabel.Parent is { } statusParent)
+        {
+            statusLabel.Left = statusParent.Width - statusLabel.Width - 20;
+        }
 
         var logText = logBox.Text[logStart..];
         store.Log("=== " + (dryRun ? "Предпросмотр" : "Применение") + " ===");

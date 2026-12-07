@@ -43,10 +43,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Получить код
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Установить .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
@@ -72,11 +72,12 @@ jobs:
 
       - name: Отчёт тестов в Actions
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: test-results
           path: TestResults
           retention-days: 14
+          if-no-files-found: ignore
 
       - name: Публикация одного EXE (win-x64)
         shell: pwsh
@@ -100,7 +101,7 @@ jobs:
           Write-Host "SHA256: $hash"
 
       - name: Артефакты сборки
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: 1CBaseManager-win-x64
           path: |
@@ -132,10 +133,10 @@ jobs:
       contents: write
     steps:
       - name: Получить код
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Скачать собранные артефакты
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v5
         with:
           name: 1CBaseManager-win-x64
           path: artifacts
@@ -171,7 +172,7 @@ jobs:
       contents: write
     steps:
       - name: Скачать собранные артефакты
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v5
         with:
           name: 1CBaseManager-win-x64
           path: artifacts
