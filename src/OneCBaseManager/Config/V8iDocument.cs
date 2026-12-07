@@ -578,7 +578,14 @@ public sealed class V8iSection
         }
     }
 
-    public void AddLine(string key, string value) => pairs.Add((key, value));
+    public void AddLine(string key, string value)
+    {
+        pairs.Add((key, value));
+
+        // Без этого RawLines остаётся пустым после Parse(), и Serialize() запишет
+        // только Connect — молча стирая ID, Folder и прочие ключи пользователя.
+        RebuildRawLines();
+    }
 
     public bool TryGetLine(string key, out string value)
     {

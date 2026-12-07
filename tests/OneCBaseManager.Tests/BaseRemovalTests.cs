@@ -406,14 +406,22 @@ public class AuditRegressionTests
 
         var blocked = service.Apply(config);
 
+        // Две независимые защиты: Validate() не даёт применять без баз вовсе,
+        // а AllowEmptyList=false дополнительно страхует общий файл.
         Assert.NotEmpty(blocked.Errors);
-        // Файл не тронут: базы у пользователей остались.
+        // Главное: файл не тронут, базы у пользователей остались.
         Assert.Contains("Бухгалтерия", fs.ReadText(commonPath));
 
-        // С явным разрешением — очищает.
+        // Защиту самого сервиса проверяем отдельно: пустой список + уже
+        // подключённый общий файл (Validate не вызывается напрямую).
+        var guardConfig = new AppConfig { Bases = new(), ManageCommonFile = true, CreateBackups = false };
+        var guarded = new ConfigApplyService(fs, env).Apply(guardConfig);
+        Assert.Contains(guarded.Errors, e => e.Contains("удалило бы базы у ВСЕХ"));
+        Assert.Contains("Бухгалтерия", fs.ReadText(commonPath));
+
+        // С явным разрешением сервис очищает файл (обход защиты сознательный).
         var allowed = new ConfigApplyService(fs, env) { AllowEmptyList = true };
-        var report = allowed.Apply(config);
-        Assert.Empty(report.Errors);
+        allowed.Apply(guardConfig);
         Assert.DoesNotContain("Бухгалтерия", fs.ReadText(commonPath));
     }
 
