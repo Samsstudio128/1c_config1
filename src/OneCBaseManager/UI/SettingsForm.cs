@@ -15,6 +15,7 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox manageCheck = Ui.CheckBox("Общий список управляется программой (лишние базы удаляются)", true);
     private readonly CheckBox backupCheck = Ui.CheckBox("Создавать резервные копии перед изменениями (file.bak)", true);
     private readonly CheckBox dedupeCheck = Ui.CheckBox("Удалять дубли баз (одинаковое подключение или имя)", true);
+    private readonly CheckBox updateCheck = Ui.CheckBox("Проверять обновления при запуске и предлагать скачать", true);
     private readonly ComboBox encodingBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = Theme.BaseFont };
 
     public AppConfig Result => config;
@@ -66,6 +67,7 @@ internal sealed class SettingsForm : Form
         usersCheck.Checked = config.UpdateUserProfiles;
         backupCheck.Checked = config.CreateBackups;
         dedupeCheck.Checked = config.RemoveDuplicateBases;
+        updateCheck.Checked = config.CheckForUpdates;
         layout.Controls.Add(manageCheck);
         layout.Controls.Add(Ui.Hint("Если выключить: базы из общего файла только добавляются, но не удаляются. Ручные записи сохранятся."));
         layout.Controls.Add(new Label { Height = 8 });
@@ -75,6 +77,9 @@ internal sealed class SettingsForm : Form
         layout.Controls.Add(backupCheck);
         layout.Controls.Add(dedupeCheck);
         layout.Controls.Add(Ui.Hint("Убирает повторяющиеся базы из общего списка и личных ibases.v8i: в окне запуска 1С иначе видно две одинаковые строки."));
+        layout.Controls.Add(new Label { Height = 8 });
+        layout.Controls.Add(updateCheck);
+        layout.Controls.Add(Ui.Hint("Выключите, если загрузка из интернета запрещена политикой: проверка идёт при запуске программы."));
         layout.Controls.Add(new Label { Height = 16 });
 
         layout.Controls.Add(Ui.SectionLabel("Пути на этом компьютере"));
@@ -129,6 +134,7 @@ internal sealed class SettingsForm : Form
         config.UpdateUserProfiles = usersCheck.Checked;
         config.CreateBackups = backupCheck.Checked;
         config.RemoveDuplicateBases = dedupeCheck.Checked;
+        config.CheckForUpdates = updateCheck.Checked;
         DialogResult = DialogResult.OK;
         Close();
     }

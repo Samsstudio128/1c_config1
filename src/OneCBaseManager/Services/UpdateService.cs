@@ -4,9 +4,26 @@ using System.Text.Json;
 namespace OneCBaseManager.Services;
 
 /// <summary>Информация о доступном обновлении.</summary>
-public sealed record UpdateInfo(string Tag, string SemanticVersion, string Url, string? Notes)
+/// <param name="Tag">Тег релиза («v1.4.2»).</param>
+/// <param name="SemanticVersion">Версия без префикса («1.4.2»).</param>
+/// <param name="Url">Страница релиза на GitHub.</param>
+/// <param name="Notes">Описание изменений.</param>
+/// <param name="X64AssetUrl">Прямая ссылка на 1CBaseManager.exe (x64).</param>
+/// <param name="X86AssetUrl">Прямая ссылка на 1CBaseManager-x86.exe.</param>
+/// <param name="ChecksumUrl">Ссылка на 1CBaseManager.sha256.txt.</param>
+public sealed record UpdateInfo(
+    string Tag,
+    string SemanticVersion,
+    string Url,
+    string? Notes,
+    string? X64AssetUrl = null,
+    string? X86AssetUrl = null,
+    string? ChecksumUrl = null)
 {
     public string Display => $"Доступно обновление {SemanticVersion}";
+
+    /// <summary>Ссылка на файл нужной разрядности: 64-битная программа берёт x64, 32-битная — x86.</summary>
+    public string? AssetUrlFor(bool is64Bit) => is64Bit ? X64AssetUrl : X86AssetUrl;
 }
 
 /// <summary>
@@ -111,7 +128,8 @@ public sealed class UpdateService
         }
 
         var notes = readString(root, "body");
-        return new UpdateInfo(tag!, semantic, url!, trim(notes));
+        var (x64, x86, checksum) = readAssets(root);
+        return new UpdateInfo(tag!, semantic, url!, trim(notes), x64, x86, checksum);
     }
 
     /// <summary>Сравнивает версии вида «1.2.3» (префикс v и суффикс +build отбрасываются).</summary>
@@ -162,6 +180,49 @@ public sealed class UpdateService
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
         return client;
+    }
+
+    /// <summary>
+    /// Достаёт прямые ссылки на файлы релиза. Имена совпадают с тем, что публикует CI,
+    /// поэтому сравнение без учёта регистра и с поиском по имени файла в конце пути.
+    /// </summary>
+    private static (string? X64, string? X86, string? Checksum) readAssets(JsonElement root)
+    {
+        if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
+        {
+            return (null, null, null);
+        }
+
+        string? x64 = null, x86 = null, checksum = null;
+        foreach (var asset in assets.EnumerateArray())
+        {
+            if (asset.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            var name = readString(asset, "name");
+            var url = readString(asset, "browser_download_url");
+            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(url))
+            {
+                continue;
+            }
+
+            if (name!.Equals("1CBaseManager.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                x64 = url;
+            }
+            else if (name.Equals("1CBaseManager-x86.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                x86 = url;
+            }
+            else if (name.Equals("1CBaseManager.sha256.txt", StringComparison.OrdinalIgnoreCase))
+            {
+                checksum = url;
+            }
+        }
+
+        return (x64, x86, checksum);
     }
 
     private static string? readString(JsonElement element, string property)

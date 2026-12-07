@@ -304,8 +304,9 @@ internal sealed class MainForm : Form
         {
             Shown += (_, _) => apply(dryRun: false);
         }
-        else
+        else if (config.CheckForUpdates)
         {
+            // Проверку можно выключить в настройках: в закрытых сетях загрузка из интернета запрещена.
             Shown += (_, _) => checkUpdatesQuietly();
         }
     }
@@ -586,7 +587,14 @@ internal sealed class MainForm : Form
         }
 
         using var form = new UpdateForm(availableUpdate, AppVersion.Display);
-        form.ShowDialog(this);
+        var result = form.ShowDialog(this);
+
+        if (result == DialogResult.OK)
+        {
+            // Скачан новый файл и запущен служебный режим замены: закрываемся, чтобы
+            // освободить exe. Дальше программа стартует уже новой версией сама.
+            Close();
+        }
     }
 
     private void offerRestart1C()

@@ -167,6 +167,23 @@ guard-тест `ReleaseTag_ContainsX86AndZipSteps` это проверяет.
   `Audience` (свойство базы) складываются, персональные базы — только «своим».
 - Тесты: `BaseAudienceTests` (в т. ч. «персональная база не попадает в общий список»).
 
+## Обновление с загрузкой EXE
+
+- `Services/UpdateService.cs` — проверка `releases/latest`, сравнение версий и **ссылки на ассеты**
+  (`X64AssetUrl`, `X86AssetUrl`, `ChecksumUrl`). Тег без версии (rolling `latest`) игнорируется.
+- `Services/UpdateDownloader.cs` — скачивание через `IFileSystem` (тестируется на Linux),
+  проверка SHA256 по официальному `1CBaseManager.sha256.txt`, отказ от файлов < 1 КБ.
+  Путь склеивается через `PathUtil.Combine`, а НЕ `Path.Combine`: на Linux последний даёт
+  `C:\App/file.exe`, и тест на Windows-пути падает.
+- Файл кладётся рядом с программой как `1CBaseManager-<версия>.exe`: запущенный exe Windows
+  перезаписать не даёт.
+- `Program.cs` — служебный режим `--apply-update --update-source <...> --update-target <...>`:
+  ждёт освобождения файла (20 попыток по 250 мс), копирует, запускает новую версию.
+- `UpdateForm` — прогресс, отмена, предупреждение при несовпадении хеша. Возвращает
+  `DialogResult.OK`, чтобы `MainForm.showUpdate` закрыл главное окно и освободил exe.
+- Настройка `AppConfig.CheckForUpdates` (по умолчанию включена) — для сетей без интернета.
+- Разрядность: `Environment.Is64BitProcess` → x64 или x86.
+
 ## Оформление в цветах 1С
 
 Все цвета интерфейса — только через `UI/Theme.cs`, хардкодов `Color.FromArgb` в окнах быть не должно
