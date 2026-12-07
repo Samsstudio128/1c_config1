@@ -9,7 +9,7 @@ public static class AppVersion
     // Версия должна НАЧИНАТЬСЯ с цифры (допускается префикс тега «v»): «v3.4.5», «1.0.0+42».
     // Нельзя искать число где угодно в строке: «1CBaseManager 1.0.0» дал бы «1.0.0» из «1C…»? нет —
     // но «10.5.2» без границ разбиралось бы неверно, а «1.0.0» в середине — тоже.
-    private static readonly Regex VersionPattern = new(@"^[vV]?(\d+)\.(\d+)\.(\d+)", RegexOptions.Compiled);
+    private static readonly Regex VersionPattern = new(@"^(?:1CBaseManager\s+)?[vV]?(\d+)\.(\d+)\.(\d+)", RegexOptions.Compiled);
 
     /// <summary>Например, «1.0.0» или «1.0.0+42» (номер сборки CI).</summary>
     public static string Display => format(Assembly.GetExecutingAssembly());

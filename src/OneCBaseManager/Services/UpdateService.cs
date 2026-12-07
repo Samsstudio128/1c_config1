@@ -89,7 +89,9 @@ public sealed class UpdateService
         }
 
         var semantic = AppVersion.ToSemantic(tag);
-        if (CompareVersions(semantic, currentVersion) <= 0)
+        // Текущая версия может прийти как «1CBaseManager 1.0.0’ или «1.0.0+42» — нормализуем.
+        var installed = AppVersion.ToSemantic(currentVersion);
+        if (CompareVersions(semantic, installed) <= 0)
         {
             return null;
         }
