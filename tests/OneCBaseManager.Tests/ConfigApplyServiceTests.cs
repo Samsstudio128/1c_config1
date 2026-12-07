@@ -186,6 +186,45 @@ public class ConfigApplyServiceTests
     }
 
     [Fact]
+    public void Apply_KeepsForeignSectionsInCommonList_WhenNotManaged()
+    {
+        var env = FakeEnvironment.CreateStandard(out var fs);
+        var commonList = Path.Combine(env.DataDirectory, "1c-lists", "1CBaseManager.v8i");
+        fs.WriteText(commonList, """
+            [Ручная база]
+            Connect=File="C:\manual";
+            ID=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+            """);
+        var config = ConfigWith(ServerBase());
+        config.ManageCommonFile = false;
+        var service = new ConfigApplyService(fs, env);
+
+        var report = service.Apply(config);
+
+        Assert.True(report.Success);
+        var text = fs.ReadText(commonList);
+        Assert.Contains("[Ручная база]", text);
+        Assert.Contains("[Бухгалтерия]", text);
+    }
+
+    [Fact]
+    public void Apply_NewUserProfile_GetsBasesOnNextRun()
+    {
+        var env = FakeEnvironment.CreateStandard(out var fs);
+        var service = new ConfigApplyService(fs, env);
+        service.Apply(ConfigWith(ServerBase()));
+
+        // Появился новый пользователь.
+        fs.EnsureDirectory(@"C:\Users\novikov\AppData\Roaming\1C\1CEStart");
+        var report = service.Apply(ConfigWith(ServerBase()));
+
+        Assert.True(report.Success);
+        var list = @"C:\Users\novikov\AppData\Roaming\1C\1CEStart\ibases.v8i";
+        Assert.True(fs.FileExists(list));
+        Assert.Contains("[Бухгалтерия]", fs.ReadText(list));
+    }
+
+    [Fact]
     public void Apply_DisabledBase_NotWritten()
     {
         var env = FakeEnvironment.CreateStandard(out var fs);
@@ -207,6 +246,8 @@ public class PathUtilTests
     [InlineData(@"C:\ProgramData\1CBaseManager", @"C:\ProgramData\1CBaseManager\config.json", @"C:\ProgramData\1CBaseManager\config.json")]
     [InlineData(@"\\server\share", @"1c\bases", @"\\server\share\1c\bases")]
     [InlineData(@"C:\", @"lists\a.v8i", @"C:\lists\a.v8i")]
+    [InlineData(@"C:\temp", @"C:\lists\a.v8i", @"C:\lists\a.v8i")]
+    [InlineData(@"C:\temp", @"\\srv\share\a.v8i", @"\\srv\share\a.v8i")]
     public void Combine_WorksForWindowsPaths(string basePath, string relative, string expected)
     {
         Assert.Equal(expected, PathUtil.Combine(basePath, relative));

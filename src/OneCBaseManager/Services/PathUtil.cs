@@ -7,10 +7,18 @@ namespace OneCBaseManager.Services;
 /// </summary>
 public static class PathUtil
 {
-    /// <summary>Склеивает части пути через обратный слэш.</summary>
+    /// <summary>
+    /// Склеивает части пути через обратный слэш.
+    /// Если второй аргумент уже абсолютный (C:\... или \\сервер\...), он возвращается как есть.
+    /// </summary>
     public static string Combine(string basePath, string relative)
     {
         if (string.IsNullOrEmpty(basePath))
+        {
+            return Normalize(relative);
+        }
+
+        if (relative.Length > 1 && (relative[1] == ':' || relative.StartsWith(@"\\", StringComparison.Ordinal)))
         {
             return Normalize(relative);
         }

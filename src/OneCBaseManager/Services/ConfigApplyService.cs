@@ -205,7 +205,10 @@ public sealed class ConfigApplyService
         var before = doc.Serialize();
         var result = doc.ApplyManagedEntries(config.Bases, keepForeignSections: !config.ManageCommonFile);
         var after = doc.Serialize();
-        if (string.Equals(before, after, StringComparison.Ordinal) && fileSystem.FileExists(path))
+        var exists = fileSystem.FileExists(path);
+
+        // Файл уже есть и содержимое не изменилось — ничего не пишем (повторный запуск идемпотентен).
+        if (exists && !result.HasChanges)
         {
             return;
         }
@@ -289,7 +292,7 @@ public sealed class ConfigApplyService
             : new MergeResult();
         var after = doc.Serialize();
 
-        if (merge.HasChanges || (!fileSystem.FileExists(v8iPath) && config.Bases.Any(b => b.Enabled)))
+        if (merge.HasChanges)
         {
             string? backup = null;
             if (!dryRun)
