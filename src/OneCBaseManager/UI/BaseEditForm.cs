@@ -25,14 +25,16 @@ internal sealed class BaseEditForm : Form
     private readonly CheckBox enabledCheck = Ui.CheckBox("База включена", true);
     private readonly RadioButton allUsersRadio = new() { Text = "Всем пользователям компьютера, включая новых", AutoSize = true, ForeColor = Theme.TextPrimary };
     private readonly RadioButton selectedUsersRadio = new() { Text = "Только выбранным пользователям", AutoSize = true, ForeColor = Theme.TextPrimary };
+    // Dock НЕ Fill: внутри TableLayoutPanel контрол с Dock=Fill растягивается на всю
+    // строку и игнорирует Height — список получался нерабочей высоты и наезжал на кнопки.
     private readonly CheckedListBox usersList = new()
     {
         CheckOnClick = true,
-        Height = 110,
+        Height = 132,
         IntegralHeight = false,
         Font = Theme.BaseFont,
         BorderStyle = BorderStyle.FixedSingle,
-        Dock = DockStyle.Fill,
+        Dock = DockStyle.Top,
         Margin = new Padding(0),
     };
     private readonly Label usersHint = new()
@@ -186,7 +188,8 @@ internal sealed class BaseEditForm : Form
         // Кладём элементы прямо в layout: TableLayoutPanel корректно убирает
         // скрытые (Visible=false) строки, а вложенный Panel с Dock занимал место
         // и накладывал кнопки друг на друга.
-        usersList.Height = 116;
+        usersList.Height = 132;
+        usersList.MinimumSize = new Size(0, 90);
         layout.Controls.Add(usersButtons);
         layout.Controls.Add(usersList);
         layout.Controls.Add(usersHint);
@@ -277,7 +280,16 @@ internal sealed class BaseEditForm : Form
     /// <summary>Заполняет список профилями пользователей компьютера.</summary>
     private void loadUsers()
     {
+        // Отметки, которые были в списке ДО перезагрузки, плюс сохранённые в базе.
+        // Раньше терялись отмеченные пользователи, которых сейчас нет на компьютере
+        // (или они скрыты фильтром): после «Обновить список» база молча оставалась
+        // без адресатов, а сохранение падало с «не отмечен ни один пользователь».
         var previously = checkedUsers();
+        if (original is not null)
+        {
+            previously.AddRange(original.Users);
+        }
+
         usersList.BeginUpdate();
         usersList.Items.Clear();
         try
@@ -290,14 +302,33 @@ internal sealed class BaseEditForm : Form
                 .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
+            // Профили, которые уже были отмечены, но сейчас не найдены, показываем
+            // отдельной пометкой: иначе отметка исчезает вместе со списком.
+            var missing = previously
+                .Where(p => !names.Contains(p, StringComparer.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
             foreach (var name in names)
             {
                 var index = usersList.Items.Add(name);
-                if (previously.Contains(name, StringComparer.OrdinalIgnoreCase)
-                    || (original is not null && original.Users.Contains(name, StringComparer.OrdinalIgnoreCase)))
+                if (previously.Contains(name, StringComparer.OrdinalIgnoreCase))
                 {
                     usersList.SetItemChecked(index, true);
                 }
+            }
+
+            foreach (var name in missing)
+            {
+                var index = usersList.Items.Add(name + MissingProfileSuffix);
+                usersList.SetItemChecked(index, true);
+            }
+
+            if (usersList.Items.Count == 0)
+            {
+                usersHint.Text = "Профили пользователей не найдены. Программа ищет папки в C:\\Users; "
+                                 + "на этом компьютере их нет — отметьте «Всем пользователям».";
             }
         }
         catch (Exception ex)
@@ -310,9 +341,21 @@ internal sealed class BaseEditForm : Form
         }
     }
 
+    /// <summary>Постфикс у профиля, которого сейчас нет на компьютере (только для показа).</summary>
+    private const string MissingProfileSuffix = " (профиль не найден)";
+
     private List<string> checkedUsers() =>
-        usersList.CheckedItems.Cast<object>().Select(o => o.ToString() ?? string.Empty)
-            .Where(s => s.Length > 0).ToList();
+        usersList.CheckedItems.Cast<object>()
+            .Select(o => o.ToString() ?? string.Empty)
+            // Срезаем пометку «(профиль не найден)»: в конфигурацию пишется чистое имя,
+            // иначе пользователь сохранился бы как «ivanov (профиль не найден)» и не совпал
+            // с папкой профиля.
+            .Select(s => s.EndsWith(MissingProfileSuffix, StringComparison.Ordinal)
+                ? s[..^MissingProfileSuffix.Length]
+                : s)
+            .Where(s => s.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     private void setAllUsers(bool value)
     {
