@@ -19,6 +19,10 @@
 
 ## v1.2.0 (ветка `arena/8beb4853-1c-config1`, PR #7)
 
+**Фикс после релиза:** в job `release-tag` не было шагов подготовки x86 и zip —
+при правке путей релиза меняйте ОБА job (`release-latest` и `release-tag`);
+guard-тест `ReleaseTag_ContainsX86AndZipSteps` это проверяет.
+
 **Пост-фикс после первого прогона:** см. запись «починка тестов версий» в CHANGELOG.
 Коротко: `AppVersion.ToSemantic` понимает префикс `1CBaseManager `, `UpdateService.ParseRelease`
 не бросает на не-JSON, текущая версия нормализуется перед сравнением; ожидания в

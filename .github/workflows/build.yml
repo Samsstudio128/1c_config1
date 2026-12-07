@@ -391,13 +391,26 @@ jobs:
           name: 1CBaseManager-win-x86
           path: artifacts/x86
 
+      - name: Подготовить x86-файлы
+        run: |
+          cd artifacts
+          cp x86/1CBaseManager.exe "1CBaseManager-x86.exe"
+          cp x86/1CBaseManager.sha256.txt "1CBaseManager-x86.sha256.txt"
+          cp x86/SIGNATURE.txt "SIGNATURE-x86.txt"
+          ls -la
+
+      - name: Собрать zip
+        run: |
+          cd artifacts
+          zip -9 "1CBaseManager-win-x64.zip" 1CBaseManager.exe 1CBaseManager.sha256.txt SIGNATURE.txt INSTRUCTION.md ИНСТРУКЦИЯ.md config.example.json
+
       - name: Публикация релиза
         uses: softprops/action-gh-release@v2
         with:
           name: "Менеджер баз 1С ${{ github.ref_name }}"
           body: |
             Релиз ${{ github.ref_name }}.
-            EXE для Windows x64, не требует установленного .NET.
+            EXE для Windows x64 и x86 (не требуют установленного .NET), контрольные суммы SHA256 и подпись.
           files: |
             artifacts/1CBaseManager.exe
             artifacts/1CBaseManager.sha256.txt
@@ -407,3 +420,4 @@ jobs:
             artifacts/SIGNATURE-x86.txt
             artifacts/INSTRUCTION.md
             artifacts/config.example.json
+            artifacts/1CBaseManager-win-x64.zip

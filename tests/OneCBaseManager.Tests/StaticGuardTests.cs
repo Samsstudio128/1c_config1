@@ -75,4 +75,21 @@ public class StaticGuardTests
         Assert.False(File.Exists(Path.Combine(repoRoot(), "src", "OneCBaseManager", "app.manifest")));
         Assert.DoesNotContain("ApplicationManifest", read(Path.Combine("src", "OneCBaseManager", "OneCBaseManager.csproj")));
     }
+
+    [Fact]
+    public void ReleaseTag_ContainsX86AndZipSteps()
+    {
+        var yaml = read(Path.Combine(".github", "workflows", "build.yml"));
+        var releaseTag = yaml.IndexOf("release-tag:", StringComparison.Ordinal);
+
+        Assert.True(releaseTag > 0);
+        var tail = yaml.Substring(releaseTag);
+
+        // Регрессия релиза v1.2.0: в release-tag не было подготовки x86-файлов и zip,
+        // поэтому в релиз по тегу попадал только x64.
+        Assert.Contains("Подготовить x86-файлы", tail);
+        Assert.Contains("Собрать zip", tail);
+        Assert.Contains("artifacts/1CBaseManager-x86.exe", tail);
+        Assert.Contains("artifacts/1CBaseManager-win-x64.zip", tail);
+    }
 }
