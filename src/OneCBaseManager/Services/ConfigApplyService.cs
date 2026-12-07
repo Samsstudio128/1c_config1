@@ -101,26 +101,34 @@ public sealed class ConfigApplyService
         var report = new ApplyReport();
         config.Normalize();
 
+        // Защита от массового отключения: пустой список баз затрёт общий файл и уберёт
+        // CommonInfoBases у всех пользователей. Такое может случиться при повреждённом
+        // config.json или случайном удалении всех строк — это должен решать человек.
+        var emptyListClearsShared = config.ManageCommonFile
+                                    && config.Bases.Count == 0
+                                    && fileSystem.FileExists(CommonListPath(config));
+
+        if (emptyListClearsShared && !AllowEmptyList)
+        {
+            report.Errors.Add(
+                "Список баз пуст, а общий файл уже подключён. Применение удалило бы базы у ВСЕХ "
+                + "пользователей. Если это действительно нужно — подтвердите очистку отдельно.");
+            return report;
+        }
+
         var validationErrors = config.Validate();
+
+        // Пользователь явно подтвердил очистку — не блокируем его общей проверкой
+        // «нет ни одной включённой базы».
+        if (emptyListClearsShared && AllowEmptyList)
+        {
+            validationErrors.RemoveAll(e => e.Contains("Нет ни одной включённой базы"));
+        }
+
         if (validationErrors.Count > 0)
         {
             report.Errors.AddRange(validationErrors);
             return report;
-        }
-
-        // Защита от массового отключения: пустой список баз затрёт общий файл и уберёт
-        // CommonInfoBases у всех пользователей. Такое может случиться при повреждённом
-        // config.json или случайном удалении всех строк — это должен решать человек.
-        if (!AllowEmptyList && config.ManageCommonFile && config.Bases.Count == 0)
-        {
-            var commonPath = CommonListPath(config);
-            if (fileSystem.FileExists(commonPath))
-            {
-                report.Errors.Add(
-                    "Список баз пуст, а общий файл уже подключён. Применение удалило бы базы у ВСЕХ "
-                    + "пользователей. Если это действительно нужно — подтвердите очистку отдельно.");
-                return report;
-            }
         }
 
         try
