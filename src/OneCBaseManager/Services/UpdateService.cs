@@ -3,6 +3,11 @@ using System.Text.Json;
 
 namespace OneCBaseManager.Services;
 
+/// <summary>Результат проверки обновлений.</summary>
+/// <param name="Info">Найденное обновление; null — нет новее или проверка не удалась.</param>
+/// <param name="Succeeded">Удалось ли получить ответ от GitHub (отличает «нет обновлений» от «нет сети»).</param>
+public sealed record UpdateCheckResult(UpdateInfo? Info, bool Succeeded);
+
 /// <summary>Информация о доступном обновлении.</summary>
 /// <param name="Tag">Тег релиза («v1.4.2»).</param>
 /// <param name="SemanticVersion">Версия без префикса («1.4.2»).</param>
@@ -53,6 +58,33 @@ public sealed class UpdateService
     {
         this.fetchJson = fetchJson ?? fetchDefault;
         this.repository = string.IsNullOrWhiteSpace(repository) ? DefaultRepository : repository.Trim();
+    }
+
+    /// <summary>
+    /// Результат проверки для ручного запуска: позволяет отличить «обновлений нет»
+    /// от «проверить не удалось», чтобы показать пользователю правдивое сообщение.
+    /// </summary>
+    public async Task<UpdateCheckResult> CheckDetailedAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var uri = new Uri($"https://api.github.com/repos/{repository}/releases/latest");
+            var json = await fetchJson(uri, cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return new UpdateCheckResult(null, false);
+            }
+
+            return new UpdateCheckResult(ParseRelease(json, AppVersion.Display, repository), true);
+        }
+        catch (OperationCanceledException)
+        {
+            return new UpdateCheckResult(null, false);
+        }
+        catch
+        {
+            return new UpdateCheckResult(null, false);
+        }
     }
 
     /// <summary>Проверяет последний релиз. Возвращает null, если обновлений нет или проверить не удалось.</summary>

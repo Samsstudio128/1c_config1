@@ -26,6 +26,7 @@ internal sealed class MainForm : Form
     private readonly TextBox logBox;
     private readonly UpdateService updateService = new();
     private readonly Button updateButton;
+    private readonly Button updateCheckButton;
     private UpdateInfo? availableUpdate;
     private BottomBarLayout? bottomHelper;
 
@@ -137,14 +138,18 @@ internal sealed class MainForm : Form
         var configButton = Ui.Button("Открыть config.json", onClick: (_, _) => openConfigFile());
         var docsButton = Ui.Button("Инструкция", onClick: (_, _) => openDocs());
         var checkButton = Ui.Button("Проверить всё", onClick: (_, _) => showPreflight());
-        updateButton = Ui.Button("Обновление", onClick: (_, _) => showUpdate());
+        // Постоянная кнопка проверки обновлений. Раньше кнопка появлялась ТОЛЬКО когда
+        // обновление уже найдено, поэтому при последней версии пользователь её не видел
+        // и не мог проверить вручную.
+        updateCheckButton = Ui.Button("Проверить обновления", onClick: (_, _) => checkUpdatesInteractive());
+        updateButton = Ui.Button("Скачать обновление", onClick: (_, _) => showUpdate());
         // В панель НЕ добавляем: невидимая кнопка в FlowLayoutPanel остаётся
         // в раскладке и может перекрывать соседей. Добавим при появлении обновления.
         updateButton.Visible = false;
         updateButton.BackColor = Theme.YellowSoft;
         updateButton.ForeColor = Theme.AccentDark;
         updateButton.FlatAppearance.BorderColor = Theme.Yellow;
-        foreach (var button in new[] { previewButton, settingsButton, configButton, docsButton, checkButton, updateButton })
+        foreach (var button in new[] { previewButton, settingsButton, configButton, docsButton, checkButton, updateCheckButton, updateButton })
         {
             button.Margin = new Padding(0, 0, 8, 8);
         }
@@ -167,6 +172,7 @@ internal sealed class MainForm : Form
         actions.Controls.Add(configButton);
         actions.Controls.Add(docsButton);
         actions.Controls.Add(checkButton);
+        actions.Controls.Add(updateCheckButton);
 
         statusLabel.Height = 22;
         statusLabel.Margin = new Padding(2, 0, 0, 0);
@@ -558,25 +564,111 @@ internal sealed class MainForm : Form
                 return;
             }
 
-            availableUpdate = info;
+            showUpdateAvailable(info);
             log($"{info.Display}: {info.Url}");
-            updateButton.Text = $"Обновление: {info.SemanticVersion}";
-            updateButton.ForeColor = Theme.InfoBlue;
-            updateButton.Margin = new Padding(0, 0, 8, 8);
-            if (!actionsPanel.Controls.Contains(updateButton))
-            {
-                // Добавляем в конец панели только когда обновление реально есть:
-                // невидимая кнопка в FlowLayoutPanel остаётся в раскладке.
-                actionsPanel.Controls.Add(updateButton);
-            }
-
-            updateButton.Visible = true;
-            bottomHelper?.Apply();
         }
         catch
         {
             // нет сети — не мешаем работе
         }
+    }
+
+    /// <summary>
+    /// Ручная проверка обновлений. В отличие от тихой проверки при старте, здесь
+    /// пользователь всегда видит результат: есть обновление, версия последняя или
+    /// проверить не удалось.
+    /// </summary>
+    private async void checkUpdatesInteractive()
+    {
+        if (!updateCheckButton.Enabled)
+        {
+            return;
+        }
+
+        updateCheckButton.Enabled = false;
+        var previousText = updateCheckButton.Text;
+        updateCheckButton.Text = "Проверка…";
+
+        try
+        {
+            var result = await updateService.CheckDetailedAsync();
+
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            var info = result.Info;
+            if (info is not null)
+            {
+                showUpdateAvailable(info);
+                log($"{info.Display}: {info.Url}");
+
+                if (MessageBox.Show(this,
+                        $"Доступна версия {info.SemanticVersion} (у вас {AppVersion.Display}).\n\n" +
+                        "Скачать и установить сейчас?",
+                        "Обновление", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                {
+                    showUpdate();
+                }
+
+                return;
+            }
+
+            // Info == null означает и «версия последняя», и «проверить не удалось»:
+            // Succeeded различает эти случаи, чтобы не врать пользователю.
+            if (result.Succeeded)
+            {
+                MessageBox.Show(this,
+                    $"Установлена последняя версия ({AppVersion.Display}).",
+                    "Обновление", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                log("Проверка обновлений: установлена последняя версия " + AppVersion.Display);
+            }
+            else
+            {
+                MessageBox.Show(this,
+                    "Не удалось проверить обновления: нет связи с GitHub.\n\n" +
+                    "Программа работает как обычно — обновление можно скачать вручную " +
+                    "со страницы релизов.",
+                    "Обновление", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                log("Проверка обновлений: нет связи с GitHub");
+            }
+        }
+        catch (Exception ex)
+        {
+            log("Проверка обновлений не удалась: " + ex.Message);
+            if (!IsDisposed)
+            {
+                MessageBox.Show(this,
+                    "Не удалось проверить обновления:\n" + ex.Message,
+                    "Обновление", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        finally
+        {
+            if (!IsDisposed)
+            {
+                updateCheckButton.Text = previousText;
+                updateCheckButton.Enabled = true;
+            }
+        }
+    }
+
+    /// <summary>Показывает кнопку скачивания и запоминает найденное обновление.</summary>
+    private void showUpdateAvailable(UpdateInfo info)
+    {
+        availableUpdate = info;
+        updateButton.Text = $"Скачать {info.SemanticVersion}";
+
+        // Кнопка живёт в панели постоянно, но показываем её только при наличии обновления:
+        // невидимая кнопка в FlowLayoutPanel всё равно занимает место в раскладке.
+        updateButton.Visible = true;
+        if (!actionsPanel.Controls.Contains(updateButton))
+        {
+            actionsPanel.Controls.Add(updateButton);
+        }
+
+        bottomHelper?.Apply();
     }
 
     private void showUpdate()
@@ -674,32 +766,47 @@ internal sealed class MainForm : Form
         }
     }
 
+    /// <summary>
+    /// Показывает инструкцию ВНУТРИ программы. Раньше искался файл ИНСТРУКЦИЯ.md рядом
+    /// с EXE и открывался браузером: при скачивании одного exe файла нет, и кнопка
+    /// показывала «файл не найден». Теперь текст встроен в сборку.
+    /// </summary>
     private void openDocs()
     {
-        var paths = new[]
+        var text = EmbeddedDocs.Text;
+        if (string.IsNullOrWhiteSpace(text))
         {
-            Path.Combine(AppContext.BaseDirectory, "ИНСТРУКЦИЯ.md"),
-            Path.Combine(AppContext.BaseDirectory, "docs", "GUIDE.md"),
-            Path.Combine(AppContext.BaseDirectory, "docs", "GUIDE.html"),
-        };
-        var doc = paths.FirstOrDefault(File.Exists);
-        if (doc is null)
-        {
+            // Ресурс недоступен (урезанная сборка): остаётся найти файл рядом.
+            var paths = new[]
+            {
+                Path.Combine(AppContext.BaseDirectory, "ИНСТРУКЦИЯ.md"),
+                Path.Combine(AppContext.BaseDirectory, "INSTRUCTION.md"),
+                Path.Combine(AppContext.BaseDirectory, "docs", "GUIDE.md"),
+            };
+
+            var doc = paths.FirstOrDefault(File.Exists);
+            if (doc is not null)
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(doc) { UseShellExecute = true });
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    log("Не удалось открыть инструкцию: " + ex.Message);
+                }
+            }
+
             MessageBox.Show(this,
-                "Файл инструкции не найден рядом с программой.\n" +
+                "Текст инструкции в этой сборке недоступен.\n" +
                 "Документация находится в репозитории: docs/GUIDE.md.",
                 "Инструкция", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
-        try
-        {
-            Process.Start(new ProcessStartInfo(doc) { UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            log("Не удалось открыть инструкцию: " + ex.Message);
-        }
+        using var form = new DocsForm(text);
+        form.ShowDialog(this);
     }
 
     private void log(string message)

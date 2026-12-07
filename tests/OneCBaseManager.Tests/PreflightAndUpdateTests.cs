@@ -441,3 +441,73 @@ public class UpdateDownloadTests
         Assert.DoesNotContain("https://example/sha.txt", requested);
     }
 }
+
+public class UpdateCheckResultTests
+{
+    [Fact]
+    public async Task CheckDetailed_SuccessWithoutUpdate_ReportsSucceeded()
+    {
+        // Версия заведомо старая относительно сборки (0.0.1), поэтому обновления нет,
+        // но ответ получен: Succeeded=true, Info=null — «последняя версия», а не «нет сети».
+        var json = """
+            {
+              "tag_name": "v0.0.1",
+              "html_url": "https://example/rel",
+              "assets": []
+            }
+            """;
+        var service = new UpdateService(fetchJson: (_, _) => Task.FromResult<string?>(json));
+
+        var result = await service.CheckDetailedAsync();
+
+        Assert.True(result.Succeeded);
+        Assert.Null(result.Info);
+    }
+
+    [Fact]
+    public async Task CheckDetailed_NoResponse_ReportsFailure()
+    {
+        // fetchJson вернул null (нет сети): Succeeded=false, иначе пользователю
+        // соврали бы «у вас последняя версия».
+        var service = new UpdateService(fetchJson: (_, _) => Task.FromResult<string?>(null));
+
+        var result = await service.CheckDetailedAsync();
+
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Info);
+    }
+
+    [Fact]
+    public async Task CheckDetailed_NewerVersion_ReturnsInfo()
+    {
+        var json = """
+            {
+              "tag_name": "v9.9.9",
+              "html_url": "https://example/rel",
+              "assets": []
+            }
+            """;
+        var service = new UpdateService(fetchJson: (_, _) => Task.FromResult<string?>(json));
+
+        var result = await service.CheckDetailedAsync();
+
+        Assert.True(result.Succeeded);
+        Assert.NotNull(result.Info);
+        Assert.Equal("9.9.9", result.Info!.SemanticVersion);
+    }
+}
+
+public class EmbeddedDocsTests
+{
+    [Fact]
+    public void Guide_IsEmbeddedInAssembly()
+    {
+        // «Инструкция» открывается внутри программы из встроенного ресурса:
+        // файла ИНСТРУКЦИЯ.md рядом с одним EXE нет, и раньше кнопка не работала.
+        var text = OneCBaseManager.UI.EmbeddedDocs.Text;
+
+        Assert.False(string.IsNullOrWhiteSpace(text));
+        Assert.Contains("1С", text);
+        Assert.True(text!.Length > 1000, "инструкция подозрительно короткая: " + text.Length);
+    }
+}

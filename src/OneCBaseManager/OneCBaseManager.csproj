@@ -26,5 +26,12 @@
     <InternalsVisibleTo Include="1CBaseManager.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Инструкция встраивается в EXE: кнопка «Инструкция» работает, даже если
+         пользователь скачал только один файл программы без папки с документацией.
+         LogicalName задан явно — русское имя файла иначе усложняет поиск ресурса. -->
+    <EmbeddedResource Include="..\..\docs\GUIDE.md" LogicalName="OneCBaseManager.Инструкция.md" />
+  </ItemGroup>
+
 
 </Project>
