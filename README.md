@@ -1,5 +1,7 @@
 # 1CBaseManager — Менеджер баз 1С
 
+[![Сборка и EXE](https://github.com/Samsstudio128/1c_config1/actions/workflows/build.yml/badge.svg)](https://github.com/Samsstudio128/1c_config1/actions/workflows/build.yml)
+
 Программа для Windows, которая **подключает информационные базы 1С сразу всем пользователям**
 компьютера или терминального сервера. Вносите данные в одном окне — базы появляются в списке
 запуска 1С у каждого пользователя, без ручной настройки профилей.
@@ -14,6 +16,7 @@
 ## Скачать
 
 - Готовый EXE: раздел **Releases** → тег **`latest`** (`1CBaseManager.exe`).
+  Прямая ссылка: <https://github.com/Samsstudio128/1c_config1/releases/tag/latest>
 - Или: **Actions** → последняя сборка → артефакт `1CBaseManager-win-x64`.
 
 Запускать **от имени администратора**.
