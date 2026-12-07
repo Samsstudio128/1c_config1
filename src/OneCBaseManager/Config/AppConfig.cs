@@ -40,6 +40,12 @@ public sealed class AppConfig
     /// </summary>
     public bool ManageCommonFile { get; set; } = true;
 
+    /// <summary>
+    /// Проверять обновления при запуске и предлагать скачать новую версию.
+    /// Отключается в корпоративной сети, где загрузка из интернета запрещена.
+    /// </summary>
+    public bool CheckForUpdates { get; set; } = true;
+
     /// <summary>Делать резервные копии изменяемых файлов (*.bak с меткой времени).</summary>
     public bool CreateBackups { get; set; } = true;
 

@@ -44,6 +44,12 @@ internal static class Program
             RedirectConsoleToParent();
         }
 
+        if (options.ApplyUpdate)
+        {
+            // Служебный режим самозамены: интерфейс не нужен, окна не показываем.
+            return RunApplyUpdate(options);
+        }
+
         ApplicationConfiguration.Initialize();
         var environment = new WindowsEnvironmentInfo();
 
@@ -71,6 +77,58 @@ internal static class Program
                 "Менеджер баз 1С", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
+    }
+
+    /// <summary>
+    /// Служебный режим самозамены: копирует скачанный exe на место текущего и запускает его.
+    /// Вызывается, когда программа уже закрыта (запущенный файл Windows перезаписать не даёт).
+    /// </summary>
+    private static int RunApplyUpdate(CommandLineOptions options)
+    {
+        TryAttachConsole();
+        RedirectConsoleToParent();
+
+        var source = options.UpdateSource;
+        var target = options.UpdateTarget ?? Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(target))
+        {
+            WriteConsoleLine("--apply-update: нужны --update-source и --update-target.");
+            return 1;
+        }
+
+        // Даём основному процессу время освободить файл: его закрывают сразу после запуска нас.
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            try
+            {
+                File.Copy(source!, target!, overwrite: true);
+                try
+                {
+                    File.Delete(source!);
+                }
+                catch
+                {
+                    // Скачанный файл остался — не мешает работе.
+                }
+
+                WriteConsoleLine("Обновление установлено: " + target);
+                Process.Start(new ProcessStartInfo(target!) { UseShellExecute = true });
+                return 0;
+            }
+            catch (IOException)
+            {
+                // Файл ещё занят — ждём и пробуем снова.
+                Thread.Sleep(250);
+            }
+            catch (Exception ex)
+            {
+                WriteConsoleLine("Не удалось заменить файл программы: " + ex.Message);
+                return 2;
+            }
+        }
+
+        WriteConsoleLine("Не удалось заменить файл программы: он всё ещё занят.");
+        return 2;
     }
 
     /// <summary>
@@ -273,6 +331,17 @@ internal sealed class CommandLineOptions
     /// <summary>--no-connectivity: не проверять доступность баз по сети.</summary>
     public bool NoConnectivity { get; private set; }
 
+    /// <summary>
+    /// --apply-update: служебный режим самозамены. Программа уже закрыта, копирует
+    /// скачанный файл на место текущего и запускает его. Пользователю не показывается.
+    /// </summary>
+    public bool ApplyUpdate { get; private set; }
+
+    /// <summary>--update-source / --update-target: пути для --apply-update.</summary>
+    public string? UpdateSource { get; private set; }
+
+    public string? UpdateTarget { get; private set; }
+
     public static CommandLineOptions Parse(string[] args)
     {
         var options = new CommandLineOptions();
@@ -298,6 +367,23 @@ internal sealed class CommandLineOptions
                     break;
                 case "--no-connectivity":
                     options.NoConnectivity = true;
+                    break;
+                case "--apply-update":
+                    options.ApplyUpdate = true;
+                    break;
+                case "--update-source":
+                    if (i + 1 < args.Length)
+                    {
+                        options.UpdateSource = args[++i];
+                    }
+
+                    break;
+                case "--update-target":
+                    if (i + 1 < args.Length)
+                    {
+                        options.UpdateTarget = args[++i];
+                    }
+
                     break;
                 case "--version":
                 case "/version":
@@ -348,6 +434,8 @@ internal sealed class CommandLineOptions
   1CBaseManager.exe --apply --dry-run   показать изменения без записи
   1CBaseManager.exe --config <файл>     взять конфигурацию из указанного файла
   1CBaseManager.exe --version      версия
+  1CBaseManager.exe --apply-update --update-source <скачанный.exe> --update-target <текущий.exe>
+                                   служебный режим: заменить файл программы (вызывается автоматически)
   1CBaseManager.exe --help         эта справка
 
 Коды возврата:

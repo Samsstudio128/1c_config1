@@ -247,3 +247,144 @@ public class UpdateServiceTests
         Assert.Equal("99.0.0", info!.SemanticVersion);
     }
 }
+
+public class UpdateDownloadTests
+{
+    private const string ReleaseWithAssets = """
+        {
+          "tag_name": "v1.5.0",
+          "html_url": "https://github.com/Samsstudio128/1c_config1/releases/tag/v1.5.0",
+          "body": "Исправлено",
+          "assets": [
+            { "name": "1CBaseManager.exe", "browser_download_url": "https://example/1CBaseManager.exe" },
+            { "name": "1CBaseManager-x86.exe", "browser_download_url": "https://example/1CBaseManager-x86.exe" },
+            { "name": "1CBaseManager.sha256.txt", "browser_download_url": "https://example/sha.txt" }
+          ]
+        }
+        """;
+
+    [Fact]
+    public void ParseRelease_FindsAssetUrls()
+    {
+        var info = UpdateService.ParseRelease(ReleaseWithAssets, "1.4.0");
+
+        Assert.NotNull(info);
+        Assert.Equal("https://example/1CBaseManager.exe", info!.X64AssetUrl);
+        Assert.Equal("https://example/1CBaseManager-x86.exe", info.X86AssetUrl);
+        Assert.Equal("https://example/sha.txt", info.ChecksumUrl);
+    }
+
+    [Fact]
+    public void AssetUrlFor_PicksArchitecture()
+    {
+        var info = UpdateService.ParseRelease(ReleaseWithAssets, "1.4.0")!;
+
+        // 32-битная программа не должна качать 64-битный файл: он просто не запустится.
+        Assert.Equal(info.X64AssetUrl, info.AssetUrlFor(is64Bit: true));
+        Assert.Equal(info.X86AssetUrl, info.AssetUrlFor(is64Bit: false));
+    }
+
+    [Fact]
+    public void ParseRelease_WithoutAssets_LeavesUrlsNull()
+    {
+        // Старые релизы без assets: версия видна, но скачать нечего — только страница релиза.
+        var json = """{ "tag_name": "v1.5.0", "html_url": "https://example/rel" }""";
+        var info = UpdateService.ParseRelease(json, "1.4.0");
+
+        Assert.NotNull(info);
+        Assert.Null(info!.X64AssetUrl);
+        Assert.Null(info.AssetUrlFor(is64Bit: true));
+    }
+
+    [Fact]
+    public void ParseSha256_ExtractsHash()
+    {
+        const string hash = "A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90";
+
+        Assert.Equal(hash, UpdateDownloader.parseSha256(hash + "  1CBaseManager.exe"));
+        Assert.Equal(hash, UpdateDownloader.parseSha256(hash.ToLowerInvariant() + "  file.exe"));
+        Assert.Null(UpdateDownloader.parseSha256("не хеш"));
+        Assert.Null(UpdateDownloader.parseSha256(""));
+        Assert.Null(UpdateDownloader.parseSha256(null));
+    }
+
+    [Fact]
+    public async Task Download_VerifiesChecksumAndWritesFile()
+    {
+        var fs = new FakeFileSystem();
+        var payload = new byte[4096];
+        Random.Shared.NextBytes(payload);
+        var expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
+
+        var downloader = new UpdateDownloader(
+            fs,
+            fetchBytes: (_, _) => Task.FromResult<byte[]?>(payload),
+            fetchText: (_, _) => Task.FromResult<string?>(expected + "  1CBaseManager.exe"));
+
+        var info = UpdateService.ParseRelease(ReleaseWithAssets, "1.4.0")!;
+        var result = await downloader.DownloadAsync(info, is64Bit: true, @"C:\App");
+
+        Assert.True(result.Trusted, "SHA256 совпал — файлу можно доверять");
+        Assert.EndsWith("1CBaseManager-1.5.0.exe", result.ExePath);
+        Assert.True(fs.FileExists(result.ExePath));
+        Assert.Equal(payload, fs.ReadAllBytes(result.ExePath));
+    }
+
+    [Fact]
+    public async Task Download_ChecksumMismatch_IsNotTrusted()
+    {
+        var fs = new FakeFileSystem();
+        var downloader = new UpdateDownloader(
+            fs,
+            fetchBytes: (_, _) => Task.FromResult<byte[]?>(new byte[4096]),
+            fetchText: (_, _) => Task.FromResult<string?>(new string('0', 64) + "  file.exe"));
+
+        var info = UpdateService.ParseRelease(ReleaseWithAssets, "1.4.0")!;
+        var result = await downloader.DownloadAsync(info, is64Bit: true, @"C:\App");
+
+        // Файл скачан, но доверия нет: пользователь должен узнать об этом.
+        Assert.False(result.Trusted);
+        Assert.True(fs.FileExists(result.ExePath));
+    }
+
+    [Fact]
+    public async Task Download_TinyFile_IsRejected()
+    {
+        var fs = new FakeFileSystem();
+        var downloader = new UpdateDownloader(fs, fetchBytes: (_, _) => Task.FromResult<byte[]?>(new byte[10]));
+
+        var info = UpdateService.ParseRelease(ReleaseWithAssets, "1.4.0")!;
+
+        // Ответ-заглушка (HTML ошибки) не должна подменять программу.
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => downloader.DownloadAsync(info, is64Bit: true, @"C:\App"));
+        Assert.Empty(fs.Files);
+    }
+
+    [Fact]
+    public async Task Download_WithoutAsset_Throws()
+    {
+        var fs = new FakeFileSystem();
+        var downloader = new UpdateDownloader(fs, fetchBytes: (_, _) => Task.FromResult<byte[]?>(null));
+        var json = """{ "tag_name": "v1.5.0", "html_url": "https://example/rel" }""";
+        var info = UpdateService.ParseRelease(json, "1.4.0")!;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => downloader.DownloadAsync(info, is64Bit: true, @"C:\App"));
+    }
+
+    [Fact]
+    public void TryApply_ReplacesCurrentExe()
+    {
+        var fs = new FakeFileSystem();
+        fs.WriteAllBytes(@"C:\App\1CBaseManager-1.5.0.exe", new byte[] { 1, 2, 3 });
+        fs.WriteAllBytes(@"C:\App\1CBaseManager.exe", new byte[] { 9, 9 });
+        var downloader = new UpdateDownloader(fs);
+
+        Assert.True(downloader.TryApply(@"C:\App\1CBaseManager-1.5.0.exe", @"C:\App\1CBaseManager.exe"));
+        Assert.Equal(new byte[] { 1, 2, 3 }, fs.ReadAllBytes(@"C:\App\1CBaseManager.exe"));
+
+        downloader.DeleteDownloaded(@"C:\App\1CBaseManager-1.5.0.exe");
+        Assert.False(fs.FileExists(@"C:\App\1CBaseManager-1.5.0.exe"));
+    }
+}
