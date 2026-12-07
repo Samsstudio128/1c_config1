@@ -141,7 +141,8 @@ public class V8iDocumentTests
         });
 
         Assert.Equal(new[] { "Новая" }, result.Added);
-        Assert.Equal(2, doc.Sections.Count);
+        Assert.Equal(2, doc.Sections.Count); // коллекция секций: проверяем состав ниже
+        Assert.Contains(doc.Sections, s => s.Name == "Бухгалтерия");
     }
 
     [Fact]

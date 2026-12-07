@@ -100,7 +100,7 @@ public class ConfigApplyServiceTests
         var second = service.Apply(config);
 
         Assert.True(second.Success);
-        Assert.Equal(0, second.Changes.Count);
+        Assert.Empty(second.Changes);
     }
 
     [Fact]

@@ -554,7 +554,7 @@ public sealed class V8iSection
         }
     }
 
-    internal static V8iSection FromEntry(InfoBaseEntry entry)
+    public static V8iSection FromEntry(InfoBaseEntry entry)
     {
         var section = new V8iSection(entry.Name);
         section.AddLine("Connect", entry.Mode == ConnectionMode.Other ? entry.RawConnect ?? string.Empty : entry.BuildConnect());

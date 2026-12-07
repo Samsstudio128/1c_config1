@@ -133,12 +133,6 @@ internal sealed class MainForm : Form
         var logCard = new Panel { Dock = DockStyle.Fill, BackColor = Theme.CardBack, Padding = new Padding(1) };
         var logHeader = new Panel { Dock = DockStyle.Top, Height = 32, BackColor = Theme.CardBack, Padding = new Padding(12, 0, 8, 0) };
         var logTitle = new Label { Text = "Журнал", Font = new Font("Segoe UI Semibold", 9.5f), AutoSize = true, Location = new Point(12, 8) };
-        var clearLog = Ui.Button("Очистить", onClick: (_, _) => logBox.Clear());
-        clearLog.AutoSize = false;
-        clearLog.Height = 24;
-        clearLog.Location = new Point(100, 4);
-        logHeader.Controls.Add(logTitle);
-        logHeader.Controls.Add(clearLog);
         logBox = new TextBox
         {
             Dock = DockStyle.Fill,
@@ -151,6 +145,12 @@ internal sealed class MainForm : Form
             ForeColor = Theme.TextPrimary,
             WordWrap = false,
         };
+        var clearLog = Ui.Button("Очистить", onClick: (_, _) => logBox.Clear());
+        clearLog.AutoSize = false;
+        clearLog.Height = 24;
+        clearLog.Location = new Point(100, 4);
+        logHeader.Controls.Add(logTitle);
+        logHeader.Controls.Add(clearLog);
         logCard.Controls.Add(logBox);
         logCard.Controls.Add(logHeader);
         split.Panel2.Controls.Add(logCard);
