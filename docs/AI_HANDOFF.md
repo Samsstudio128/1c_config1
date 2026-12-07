@@ -17,6 +17,19 @@
 - Документация: `docs/GUIDE.md` (пользователь), `docs/DEVELOPMENT.md` (разработка),
   `docs/CHANGELOG.md` (**каждое изменение**), `README.md` (обзор).
 
+## v1.2.0 — ВЫПУЩЕН (тег `v1.2.0`, 2025-12-07)
+
+PR #7 (фичи), #8 (тест обновлений не зависит от версии сборки), #9 (x86+zip в `release-tag`)
+смёржены в `main`. Релиз: 9 файлов (x64, x86, sha256, SIGNATURE, INSTRUCTION, config.example, zip).
+
+**Правила, добытые кровью:**
+- Меняете список файлов релиза — правьте ОБА job'а: `release-latest` и `release-tag`
+  (иначе `softprops/action-gh-release` молча пропускает отсутствующие файлы).
+  Guard: `StaticGuardTests.ReleaseTag_ContainsX86AndZipSteps`.
+- Тесты не должны зависеть от версии сборки: на теге `-p:Version` = версия тега,
+  поэтому фикстура «релиза» должна быть заведомо новее (сейчас 99.0.0).
+- Любая правка `build.yml` — только текстовым патчем + `action-validator`.
+
 ## v1.2.0 (ветка `arena/8beb4853-1c-config1`, PR #7)
 
 **Фикс после релиза:** в job `release-tag` не было шагов подготовки x86 и zip —
