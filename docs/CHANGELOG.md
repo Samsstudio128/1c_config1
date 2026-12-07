@@ -82,6 +82,25 @@
 
 ---
 
+
+## 2025-12-07 — финальное состояние v1.0.0: релиз latest готов
+
+**Автор:** агент Arena.
+
+- Мержи PR #1–#3 в `main`; на каждый пуш в main CI собирает EXE и перепубликует релиз `latest`.
+- Релиз `latest` содержит: `1CBaseManager.exe` (win-x64, self-contained), `1CBaseManager-win-x64.zip`,
+  `1CBaseManager.sha256.txt`, `config.example.json`, `INSTRUCTION.md`.
+- Ссылка: <https://github.com/Samsstudio128/1c_config1/releases/tag/latest>.
+- Документация: README (обзор), GUIDE (администратор), DEVELOPMENT (разработчик),
+  AI_HANDOFF (преемственность + журнал прогонов CI).
+
+### Итог
+
+Программа собирается автоматически, тесты зелёные, EXE скачивается с GitHub Releases.
+Осталась проверка на реальной Windows с настоящей 1С — это единственный шаг вне песочницы.
+
+---
+
 <!-- Шаблон для следующего изменения
 
 ## ГГГГ-ММ-ДД — краткое название
