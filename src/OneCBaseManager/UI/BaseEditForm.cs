@@ -33,7 +33,7 @@ internal sealed class BaseEditForm : Form
         Font = Theme.BaseFont,
         BorderStyle = BorderStyle.FixedSingle,
         Dock = DockStyle.Fill,
-        MinimumSize = new Size(0, 110),
+        Margin = new Padding(0),
     };
     private readonly Label usersHint = new()
     {
@@ -43,7 +43,7 @@ internal sealed class BaseEditForm : Form
         ForeColor = Theme.TextSecondary,
     };
     private readonly Button refreshUsersButton;
-    private readonly Panel usersPanel = new() { AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 0), Visible = false };
+    private readonly List<Control> usersButtonsRef = new();
     private readonly IEnvironmentInfo? environment;
     private readonly Panel serverPanel;
     private readonly Panel filePanel;
@@ -166,29 +166,36 @@ internal sealed class BaseEditForm : Form
         layout.Controls.Add(audienceRow);
         layout.Controls.Add(selectedUsersRadio);
 
-        var usersButtons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = false, Margin = new Padding(0, 4, 0, 0) };
+        var usersButtons = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            Margin = new Padding(0, 4, 0, 4),
+        };
         refreshUsersButton = Ui.Button("Обновить список", onClick: (_, _) => loadUsers());
         var allOn = Ui.Button("Отметить всех", onClick: (_, _) => setAllUsers(true));
         var allOff = Ui.Button("Снять всех", onClick: (_, _) => setAllUsers(false));
         usersButtons.Controls.Add(refreshUsersButton);
         usersButtons.Controls.Add(allOn);
         usersButtons.Controls.Add(allOff);
-        var usersStack = new TableLayoutPanel
-        {
-            AutoSize = true,
-            Dock = DockStyle.Top,
-            ColumnCount = 1,
-            Margin = new Padding(0),
-        };
-        usersStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        usersStack.Controls.Add(usersButtons, 0, 0);
-        usersStack.Controls.Add(usersList, 0, 1);
-        usersStack.Controls.Add(usersHint, 0, 2);
-        usersPanel.Controls.Add(usersStack);
-        layout.Controls.Add(usersPanel);
+        usersButtonsRef.Add(usersButtons);
+
+        // Кладём элементы прямо в layout: TableLayoutPanel корректно убирает
+        // скрытые (Visible=false) строки, а вложенный Panel с Dock занимал место
+        // и накладывал кнопки друг на друга.
+        usersList.Height = 116;
+        layout.Controls.Add(usersButtons);
+        layout.Controls.Add(usersList);
+        layout.Controls.Add(usersHint);
 
         allUsersRadio.CheckedChanged += (_, _) => updateAudienceState();
         selectedUsersRadio.CheckedChanged += (_, _) => updateAudienceState();
+
+        // По умолчанию — «всем», значит список пользователей скрыт сразу.
+        usersButtonsRef.ForEach(c => c.Visible = false);
+        usersList.Visible = false;
+        usersHint.Visible = false;
 
         layout.Controls.Add(spacer(10));
         layout.Controls.Add(enabledCheck);
@@ -254,7 +261,9 @@ internal sealed class BaseEditForm : Form
     private void updateAudienceState()
     {
         var selected = selectedUsersRadio.Checked;
-        usersPanel.Visible = selected;
+        usersButtonsRef.ForEach(c => c.Visible = selected);
+        usersList.Visible = selected;
+        usersHint.Visible = selected;
         usersHint.Text = "Пользователи берутся из профилей на этом компьютере (C:\\Users). "
                          + "База будет дописана в личный список только отмеченным; остальные её не увидят.";
         if (selected && usersList.Items.Count == 0)

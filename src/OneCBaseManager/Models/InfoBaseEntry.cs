@@ -257,6 +257,8 @@ public sealed class InfoBaseEntry
             Extra = new Dictionary<string, string>(Extra, StringComparer.OrdinalIgnoreCase),
             Enabled = Enabled,
             Comment = Comment,
+            Audience = Audience,
+            Users = new List<string>(Users ?? new List<string>()),
         };
     }
 }
