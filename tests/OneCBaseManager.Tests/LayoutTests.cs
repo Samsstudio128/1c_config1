@@ -68,7 +68,11 @@ public class LayoutTests
                     continue;
                 }
 
-                var buttons = descendants(bottom).OfType<Button>().Where(b => b.Visible).ToList();
+                // Не Visible: у не показанной формы оно всегда false (учитывает родителей).
+                // Скрытые кнопки (в т.ч. «Обновление») исключены из раскладки и имеют нулевой размер.
+                var buttons = descendants(bottom).OfType<Button>()
+                    .Where(b => b.Width > 0 && b.Height > 0)
+                    .ToList();
                 if (buttons.Count < 6)
                 {
                     problems.Add($"При {width}×{height} найдено кнопок: {buttons.Count}");
@@ -216,7 +220,9 @@ public class LayoutTests
                         problems.Add($"{name}: MinimumSize {form.MinimumSize} больше экрана {area.Size}");
                     }
 
-                    var buttons = descendants(form).OfType<Button>().Where(b => b.Visible).ToList();
+                    var buttons = descendants(form).OfType<Button>()
+                        .Where(b => b.Width > 0 && b.Height > 0)
+                        .ToList();
                     for (var i = 0; i < buttons.Count; i++)
                     {
                         for (var j = i + 1; j < buttons.Count; j++)
@@ -256,7 +262,7 @@ public class LayoutTests
             panel.CreateControl();
             panel.PerformLayout();
 
-            var list = descendants(panel).OfType<ListView>().Single();
+            var list = Assert.Single(descendants(panel).OfType<ListView>());
             UiLayout.FitColumns(list, 0.04, 0.21, 0.10, 0.33, 0.13, 0.19);
             return (list.Columns.Cast<ColumnHeader>().Sum(c => c.Width), list.ClientSize.Width);
         });
