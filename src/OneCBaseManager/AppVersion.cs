@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace OneCBaseManager;
 
 /// <summary>Версия программы для заголовка окна, ключа --version и подсказок.</summary>
-internal static class AppVersion
+public static class AppVersion
 {
     private static readonly Regex VersionPattern = new(@"^\d+\.\d+\.\d+", RegexOptions.Compiled);
 
