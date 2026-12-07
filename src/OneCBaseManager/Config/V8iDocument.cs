@@ -219,7 +219,7 @@ public sealed class V8iDocument
                     || string.Equals(NormalizeConnect(d.BuildConnect()), NormalizeConnect(entry.BuildConnect()), StringComparison.OrdinalIgnoreCase));
             }
 
-            if (desiredEntry is null || !matchedSections.Add(section))
+            if (desiredEntry is null || matchedSections.Contains(section))
             {
                 continue;
             }
@@ -342,6 +342,122 @@ public sealed class V8iDocument
         return result;
     }
 
+    /// <summary>
+    /// Удаляет из документа базы, которые программе больше не принадлежат пользователю:
+    /// совпадают по ID или по строке подключения (тогда имя/папка не важны).
+    /// Используется, когда база назначена другим пользователям, а из личного списка
+    /// её нужно убрать (именно удалить, а не только перестать дописывать).
+    /// </summary>
+    public MergeResult RemoveManagedEntries(IReadOnlyList<InfoBaseEntry> entries)
+    {
+        var result = new MergeResult();
+        var ids = new HashSet<Guid>(entries.Where(e => e.Id != Guid.Empty).Select(e => e.Id));
+        var connects = new HashSet<string>(
+            entries.Select(e => NormalizeConnect(e.BuildConnect())).Where(c => c.Length > 0),
+            StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(entries.Select(e => e.Name), StringComparer.OrdinalIgnoreCase);
+
+        var toRemove = Sections
+            .Where(s => s.IsInfoBase && s.Entry is not null && isOurs(s.Entry!))
+            .ToList();
+
+        foreach (var section in toRemove)
+        {
+            Sections.Remove(section);
+            result.Removed.Add(section.Entry!.Name);
+        }
+
+        return result;
+
+        bool isOurs(InfoBaseEntry entry)
+        {
+            if (entry.Id != Guid.Empty && ids.Contains(entry.Id))
+            {
+                return true;
+            }
+
+            var connect = NormalizeConnect(entry.BuildConnect());
+            if (connect.Length > 0 && connects.Contains(connect))
+            {
+                return true;
+            }
+
+            // Имя совпадает, но подключение другое — это уже другая база, не трогаем.
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Убирает дубли: две секции, ведущие к одной базе (одинаковое подключение) или
+    /// с одинаковым именем в одной папке. Оставляется первая, остальные удаляются.
+    /// Вызывается и для общего файла, и для личных списков пользователей — дубли
+    /// в окне запуска 1С выглядят как две одинаковые базы.
+    /// </summary>
+    public MergeResult RemoveDuplicates()
+    {
+        var result = new MergeResult();
+        var seenConnect = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenKey = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var keep = new List<V8iSection>();
+
+        foreach (var section in Sections)
+        {
+            if (!section.IsInfoBase || section.Entry is null)
+            {
+                keep.Add(section);
+                continue;
+            }
+
+            var entry = section.Entry!;
+            var connect = NormalizeConnect(entry.BuildConnect());
+            var key = (string.IsNullOrEmpty(entry.Folder) ? string.Empty : entry.Folder) + "\\" + entry.Name;
+
+            var duplicateByConnect = connect.Length > 0 && !seenConnect.Add(connect);
+            var duplicateByKey = !seenKey.Add(key);
+
+            if (duplicateByConnect || duplicateByKey)
+            {
+                // Оставляем секцию, которая сама не дубль; текущую отбрасываем.
+                result.Removed.Add(entry.Name);
+                continue;
+            }
+
+            keep.Add(section);
+        }
+
+        if (result.Removed.Count > 0)
+        {
+            Sections.Clear();
+            Sections.AddRange(keep);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Удаляет запись с указанным подключением, даже если имя изменилось
+    /// (например, база была «Бухгалтерия (старая)», а теперь не положена пользователю).
+    /// </summary>
+    public bool RemoveByConnect(string connect)
+    {
+        var normalized = NormalizeConnect(connect);
+        if (normalized.Length == 0)
+        {
+            return false;
+        }
+
+        var sections = Sections
+            .Where(s => s.IsInfoBase && s.Entry is not null && NormalizeConnect(s.Entry!.BuildConnect()) == normalized)
+            .ToList();
+
+        foreach (var section in sections)
+        {
+            Sections.Remove(section);
+        }
+
+        return sections.Count > 0;
+    }
+
     /// <summary>Удаляет из документа базу по имени и строке подключения.</summary>
     public bool RemoveEntry(InfoBaseEntry entry)
     {
@@ -427,6 +543,19 @@ public sealed class V8iSection
     public string ConnectLine => pairs.FirstOrDefault(p => string.Equals(p.Key, "Connect", StringComparison.OrdinalIgnoreCase)).Value ?? string.Empty;
 
     public string? Folder => pairs.FirstOrDefault(p => string.Equals(p.Key, "Folder", StringComparison.OrdinalIgnoreCase)).Value;
+
+    /// <summary>Меняет папку (Folder) секции, не трогая остальные ключи.</summary>
+    public void MoveToFolder(string? folder)
+    {
+        if (string.IsNullOrEmpty(folder))
+        {
+            RemoveLine("Folder");
+        }
+        else
+        {
+            SetLine("Folder", folder);
+        }
+    }
 
     public void AddLine(string key, string value) => pairs.Add((key, value));
 

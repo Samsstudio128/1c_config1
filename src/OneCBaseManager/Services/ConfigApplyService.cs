@@ -209,6 +209,20 @@ public sealed class ConfigApplyService
         // персональные базы видны лишь выбранным и в общий файл не пишутся.
         var commonBases = config.Bases.Where(b => b.IsCommon).ToList();
         var result = doc.ApplyManagedEntries(commonBases, keepForeignSections: !config.ManageCommonFile);
+
+        // Общий файл — тоже список баз: дубли в нём видны всем пользователям.
+        if (config.RemoveDuplicateBases)
+        {
+            var dedupe = doc.RemoveDuplicates();
+            foreach (var name in dedupe.Removed)
+            {
+                if (!result.Removed.Contains(name, StringComparer.OrdinalIgnoreCase))
+                {
+                    result.Removed.Add(name);
+                }
+            }
+        }
+
         var after = doc.Serialize();
         var exists = fileSystem.FileExists(path);
 
@@ -328,6 +342,36 @@ public sealed class ConfigApplyService
             .ToList();
 
         var merge = doc.MergeMissingEntries(toMerge);
+
+        // Удаление у тех, кому база больше не положена.
+        // Сравниваем по подключению и ID, а не по имени: базу могли переименовать.
+        var notForProfile = config.Bases
+            .Where(b => b.Enabled && !b.IsVisibleFor(profileName))
+            .ToList();
+
+        if (notForProfile.Count > 0)
+        {
+            var removed = doc.RemoveManagedEntries(notForProfile);
+            foreach (var name in removed.Removed)
+            {
+                merge.Removed.Add(name);
+            }
+        }
+
+        // Дедупликация личного списка: пользователь мог сам добавить ту же базу,
+        // и в окне запуска 1С появлялись две одинаковые строки.
+        if (config.RemoveDuplicateBases)
+        {
+            var dedupe = doc.RemoveDuplicates();
+            foreach (var name in dedupe.Removed)
+            {
+                if (!merge.Removed.Contains(name, StringComparer.OrdinalIgnoreCase))
+                {
+                    merge.Removed.Add(name);
+                }
+            }
+        }
+
         var after = doc.Serialize();
 
         if (merge.HasChanges)
