@@ -1,286 +1,409 @@
+# Автосборка «Менеджер баз 1С» (1CBaseManager).
+#
+# Что делает:
+#   1. Собирает решение и прогоняет автотесты (Linux-раннер, Windows-таргет компилируется).
+#   2. Публикует одиночный EXE (win-x64, self-contained) — работает на Windows без .NET.
+#   3. На каждый пуш в main кладёт EXE в релиз с тегом latest (постоянная ссылка для скачивания).
+#   4. На тег вида v1.2.3 создаёт версионный релиз с артефактами.
+#
+# Документация: docs/DEVELOPMENT.md, журнал изменений: docs/CHANGELOG.md.
+
 name: Сборка и EXE
-true:
+
+on:
   push:
-    branches:
-    - main
-    tags:
-    - v*
+    branches: [main]
+    tags: ['v*']
   pull_request:
-    branches:
-    - main
+    branches: [main]
   workflow_dispatch:
     inputs:
       publish_release:
-        description: Опубликовать релиз latest после сборки
+        description: 'Опубликовать релиз latest после сборки'
         type: boolean
         default: true
+
 permissions:
   contents: write
   actions: read
+
 env:
-  DOTNET_VERSION: 8.0.x
+  DOTNET_VERSION: '8.0.x'
   DOTNET_NOLOGO: 'true'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 'true'
+
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
   build:
     name: Сборка и тесты
     runs-on: windows-latest
     steps:
-    - name: Получить код
-      uses: actions/checkout@v5
-    - name: Установить .NET SDK
-      uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: ${{ env.DOTNET_VERSION }}
-    - name: Версия и номер сборки
-      id: version
-      shell: pwsh
-      run: '$version = ''1.0.0''
+      - name: Получить код
+        uses: actions/checkout@v5
 
-        if ($env:GITHUB_REF -match ''^refs/tags/v(?<v>\d+\.\d+\.\d+)'') { $version
-        = $Matches[''v''] }
+      - name: Установить .NET SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
 
-        $build = if ($env:GITHUB_RUN_NUMBER) { $env:GITHUB_RUN_NUMBER } else { ''0''
-        }
+      - name: Версия и номер сборки
+        id: version
+        shell: pwsh
+        run: |
+          $version = '1.0.0'
+          if ($env:GITHUB_REF -match '^refs/tags/v(?<v>\d+\.\d+\.\d+)') { $version = $Matches['v'] }
+          $build = if ($env:GITHUB_RUN_NUMBER) { $env:GITHUB_RUN_NUMBER } else { '0' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "build=$build" >> $env:GITHUB_OUTPUT
+          Write-Host "Версия: $version (сборка $build)"
 
-        "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Восстановить зависимости
+        run: dotnet restore 1CBaseManager.sln
 
-        "build=$build" >> $env:GITHUB_OUTPUT
+      - name: Собрать
+        run: dotnet build 1CBaseManager.sln -c Release --no-restore -p:Version=${{ steps.version.outputs.version }} -p:ContinuousIntegrationBuild=true
 
-        Write-Host "Версия: $version (сборка $build)"
+      - name: Автотесты
+        run: dotnet test 1CBaseManager.sln -c Release --no-build --logger "trx;LogFileName=tests.trx" --results-directory TestResults
 
-        '
-    - name: Восстановить зависимости
-      run: dotnet restore 1CBaseManager.sln
-    - name: Собрать
-      run: dotnet build 1CBaseManager.sln -c Release --no-restore -p:Version=${{ steps.version.outputs.version
-        }} -p:ContinuousIntegrationBuild=true
-    - name: Автотесты
-      run: dotnet test 1CBaseManager.sln -c Release --no-build --logger "trx;LogFileName=tests.trx"
-        --results-directory TestResults
-    - name: Провалившиеся тесты в аннотациях
-      if: failure()
-      shell: pwsh
-      run: "$files = Get-ChildItem TestResults -Filter *.trx -Recurse -ErrorAction\
-        \ SilentlyContinue\nif (-not $files) { Write-Output \"::error::Файлы результатов\
-        \ тестов не найдены\"; exit 0 }\nforeach ($f in $files) {\n  [xml]$trx = Get-Content\
-        \ $f.FullName\n  $nsm = New-Object System.Xml.XmlNamespaceManager($trx.NameTable)\n\
-        \  $nsm.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')\n\
-        \  foreach ($r in $trx.SelectNodes('//t:UnitTestResult[@outcome=\"Failed\"\
-        ]', $nsm)) {\n    $name = [string]$r.testName\n    $msg = [string]$r.Output.ErrorInfo.Message\n\
-        \    if (-not $msg) { $msg = 'нет сообщения' }\n    if ($msg.Length -gt 900)\
-        \ { $msg = $msg.Substring(0, 900) }\n    $msg = ($msg -replace \"`r?`n\",\
-        \ ' | ') -replace '%', '%25'\n    Write-Output \"::error title=TEST FAILED:\
-        \ $name::$msg\"\n  }\n  foreach ($r in $trx.SelectNodes('//t:UnitTestResult[@outcome=\"\
-        Error\"]', $nsm)) {\n    Write-Output \"::error title=TEST ERROR: $([string]$r.testName)::Ошибка\
-        \ выполнения теста\"\n  }\n}\n"
-    - name: Отчёт тестов в Actions
-      if: always()
-      uses: actions/upload-artifact@v5
-      with:
-        name: test-results
-        path: TestResults
-        retention-days: 14
-        if-no-files-found: ignore
-    - name: Публикация одного EXE (win-x64)
-      shell: pwsh
-      run: "$out = 'artifacts/win-x64'\ndotnet publish src/OneCBaseManager/OneCBaseManager.csproj\
-        \ `\n  -c Release -r win-x64 --self-contained true `\n  -p:PublishSingleFile=true\
-        \ `\n  -p:IncludeNativeLibrariesForSelfExtract=true `\n  -p:EnableCompressionInSingleFile=true\
-        \ `\n  -p:DebugType=none -p:DebugSymbols=false `\n  -p:Version=${{ steps.version.outputs.version\
-        \ }} `\n  -p:InformationalVersion=${{ steps.version.outputs.version }}+${{\
-        \ steps.version.outputs.build }} `\n  -o $out\nNew-Item -ItemType Directory\
-        \ -Force -Path artifacts/package | Out-Null\nCopy-Item \"$out/1CBaseManager.exe\"\
-        \ 'artifacts/package/1CBaseManager.exe'\nCopy-Item 'docs/GUIDE.md' 'artifacts/package/INSTRUCTION.md'\
-        \ -ErrorAction SilentlyContinue\nCopy-Item 'docs/GUIDE.md' 'artifacts/package/ИНСТРУКЦИЯ.md'\
-        \ -ErrorAction SilentlyContinue\nCopy-Item 'samples/config.example.json' 'artifacts/package/config.example.json'\
-        \ -ErrorAction SilentlyContinue\nWrite-Host \"EXE подготовлен: $((Get-Item\
-        \ 'artifacts/package/1CBaseManager.exe').Length) байт\"\n"
-    - name: Проверка опубликованного EXE (--version)
-      shell: pwsh
-      run: "try {\n  $exe = (Resolve-Path 'artifacts/win-x64/1CBaseManager.exe').Path\n\
-        \  if (-not (Test-Path $exe)) { throw \"EXE не найден: $exe\" }\n  Write-Host\
-        \ \"Запуск: $exe --version\"\n  $psi = [System.Diagnostics.ProcessStartInfo]::new($exe,\
-        \ '--version')\n  $psi.RedirectStandardOutput = $true\n  $psi.RedirectStandardError\
-        \ = $true\n  $psi.UseShellExecute = $false\n  $psi.StandardOutputEncoding\
-        \ = [System.Text.Encoding]::UTF8\n  $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8\n\
-        \  $proc = [System.Diagnostics.Process]::Start($psi)\n  $outTask = $proc.StandardOutput.ReadToEndAsync()\n\
-        \  $errTask = $proc.StandardError.ReadToEndAsync()\n  if (-not $proc.WaitForExit(60000))\
-        \ {\n    try { $proc.Kill() } catch {}\n    throw \"EXE не завершился за 60\
-        \ с (--version)\"\n  }\n  $out = $outTask.GetAwaiter().GetResult()\n  $err\
-        \ = $errTask.GetAwaiter().GetResult()\n  Write-Host \"exit: $($proc.ExitCode)\"\
-        \n  Write-Host \"stdout: [$out]\"\n  if ($err) { Write-Host \"stderr: [$err]\"\
-        \ }\n  if ($proc.ExitCode -ne 0) { throw \"EXE завершился с кодом $($proc.ExitCode);\
-        \ stdout=[$out]; stderr=[$err]\" }\n  if ($out -notmatch '(?<v>\\d+\\.\\d+\\\
-        .\\d+)') { throw \"EXE не ответил версией; stdout=[$out]\" }\n  if ($Matches['v']\
-        \ -ne '${{ steps.version.outputs.version }}') {\n    throw \"Версия EXE ($($Matches['v']))\
-        \ не совпадает с тегом (${{ steps.version.outputs.version }})\"\n  }\n  Write-Host\
-        \ \"Smoke-проверка EXE пройдена: версия $($Matches['v'])\"\n} catch {\n  $msg\
-        \ = $_.Exception.Message -replace \"`n\", ' | '\n  Write-Output \"::error\
-        \ title=SMOKE FAILED::$msg\"\n  exit 1\n}\n"
-    - name: Подпись EXE
-      shell: pwsh
-      env:
-        SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
-        SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
-      run: "$exe = 'artifacts/win-x64/1CBaseManager.exe'\nif (-not (Test-Path $exe))\
-        \ { throw \"EXE не найден: $exe\" }\n$pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'\n\
-        \nif ($env:SIGN_PFX_BASE64) {\n  Write-Host \"Подпись: сертификат из секрета\
-        \ SIGN_PFX_BASE64\"\n  [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))\n\
-        \  $signTool = Get-ChildItem \"${env:ProgramFiles(x86)}\\Windows Kits\\10\\\
-        bin\" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |\n    Where-Object\
-        \ { $_.FullName -match 'x64' } | Sort-Object FullName -Descending | Select-Object\
-        \ -First 1\n  if (-not $signTool) { throw \"signtool.exe не найден (Windows\
-        \ SDK)\" }\n  & $signTool.FullName sign /f $pfx /p \"$env:SIGN_PFX_PASSWORD\"\
-        \ /fd SHA256 `\n    /tr http://timestamp.digicert.com /td SHA256 $exe\n  if\
-        \ ($LASTEXITCODE -ne 0) { throw \"signtool завершился с кодом $LASTEXITCODE\"\
-        \ }\n  Remove-Item $pfx -Force -ErrorAction SilentlyContinue\n}\nelse {\n\
-        \  Write-Host \"Секрет SIGN_PFX_BASE64 не задан — создаю самоподписанный сертификат\
-        \ для текущей сборки.\"\n  $cert = New-SelfSignedCertificate -Type CodeSigningCert\
-        \ -Subject \"CN=1CBaseManager, O=1CBaseManager, OU=Build\" `\n    -KeyExportPolicy\
-        \ Exportable -KeyUsage DigitalSignature -NotAfter (Get-Date).AddYears(3) `\n\
-        \    -CertStoreLocation Cert:\\CurrentUser\\My -TextExtension @(\"2.5.29.37={text}1.3.6.1.5.5.7.3.3\"\
-        )\n  $pwd = ConvertTo-SecureString -String ([guid]::NewGuid().ToString('N'))\
-        \ -Force -AsPlainText\n  Export-PfxCertificate -Cert $cert -FilePath $pfx\
-        \ -Password $pwd | Out-Null\n  $signTool = Get-ChildItem \"${env:ProgramFiles(x86)}\\\
-        Windows Kits\\10\\bin\" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue\
-        \ |\n    Where-Object { $_.FullName -match 'x64' } | Sort-Object FullName\
-        \ -Descending | Select-Object -First 1\n  if (-not $signTool) { throw \"signtool.exe\
-        \ не найден (Windows SDK)\" }\n  & $signTool.FullName sign /f $pfx /p $pwd.PasswordText\
-        \ /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe 2>$null\n \
-        \ if ($LASTEXITCODE -ne 0) {\n    Write-Host \"Timestamp-сервер недоступен\
-        \ — подписываю без метки времени\"\n    & $signTool.FullName sign /f $pfx\
-        \ /p $pwd.PasswordText /fd SHA256 $exe\n  }\n  if ($LASTEXITCODE -ne 0) {\
-        \ throw \"Подпись не удалась: код $LASTEXITCODE\" }\n  Remove-Item $pfx -Force\
-        \ -ErrorAction SilentlyContinue\n}\n\n$sig = Get-AuthenticodeSignature $exe\n\
-        Write-Host \"Статус подписи: $($sig.Status); субъект: $($sig.SignerCertificate.Subject)\"\
-        \nif ($sig.Status -eq 'NotSigned') { throw \"EXE остался без подписи\" }\n\
-        \n# Подпись меняет файл — копируем подписанный EXE в пакет и пересчитываем\
-        \ SHA256.\nCopy-Item $exe 'artifacts/package/1CBaseManager.exe' -Force\n$hash\
-        \ = (Get-FileHash 'artifacts/package/1CBaseManager.exe' -Algorithm SHA256).Hash\n\
-        \"$hash  1CBaseManager.exe\" | Out-File -Encoding utf8 'artifacts/package/1CBaseManager.sha256.txt'\n\
-        \"Подпись: $($sig.SignerCertificate.Subject)\" | Out-File -Encoding utf8 'artifacts/package/SIGNATURE.txt'\n\
-        \"Отпечаток: $($sig.SignerCertificate.Thumbprint)\" | Out-File -Append -Encoding\
-        \ utf8 'artifacts/package/SIGNATURE.txt'\n\"Статус: $($sig.Status) (самоподписанный\
-        \ сертификат — Windows покажет предупреждение SmartScreen)\" | Out-File -Append\
-        \ -Encoding utf8 'artifacts/package/SIGNATURE.txt'\nWrite-Host \"SHA256 подписанного\
-        \ EXE: $hash\"\n"
-    - name: Артефакты сборки
-      uses: actions/upload-artifact@v5
-      with:
-        name: 1CBaseManager-win-x64
-        path: 'artifacts/package/1CBaseManager.exe
+      - name: Провалившиеся тесты в аннотациях
+        if: failure()
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem TestResults -Filter *.trx -Recurse -ErrorAction SilentlyContinue
+          if (-not $files) { Write-Output "::error::Файлы результатов тестов не найдены"; exit 0 }
+          foreach ($f in $files) {
+            [xml]$trx = Get-Content $f.FullName
+            $nsm = New-Object System.Xml.XmlNamespaceManager($trx.NameTable)
+            $nsm.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
+            foreach ($r in $trx.SelectNodes('//t:UnitTestResult[@outcome="Failed"]', $nsm)) {
+              $name = [string]$r.testName
+              $msg = [string]$r.Output.ErrorInfo.Message
+              if (-not $msg) { $msg = 'нет сообщения' }
+              if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
+              $msg = ($msg -replace "`r?`n", ' | ') -replace '%', '%25'
+              Write-Output "::error title=TEST FAILED: $name::$msg"
+            }
+            foreach ($r in $trx.SelectNodes('//t:UnitTestResult[@outcome="Error"]', $nsm)) {
+              Write-Output "::error title=TEST ERROR: $([string]$r.testName)::Ошибка выполнения теста"
+            }
+          }
 
-          artifacts/package/1CBaseManager.sha256.txt
+      - name: Отчёт тестов в Actions
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: test-results
+          path: TestResults
+          retention-days: 14
+          if-no-files-found: ignore
 
-          artifacts/package/INSTRUCTION.md
+      - name: Публикация одного EXE (win-x64)
+        shell: pwsh
+        run: |
+          $out = 'artifacts/win-x64'
+          dotnet publish src/OneCBaseManager/OneCBaseManager.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=none -p:DebugSymbols=false `
+            -p:Version=${{ steps.version.outputs.version }} `
+            -p:InformationalVersion=${{ steps.version.outputs.version }}+${{ steps.version.outputs.build }} `
+            -o $out
+          New-Item -ItemType Directory -Force -Path artifacts/package | Out-Null
+          Copy-Item "$out/1CBaseManager.exe" 'artifacts/package/1CBaseManager.exe'
+          Copy-Item 'docs/GUIDE.md' 'artifacts/package/INSTRUCTION.md' -ErrorAction SilentlyContinue
+          Copy-Item 'docs/GUIDE.md' 'artifacts/package/ИНСТРУКЦИЯ.md' -ErrorAction SilentlyContinue
+          Copy-Item 'samples/config.example.json' 'artifacts/package/config.example.json' -ErrorAction SilentlyContinue
+          Write-Host "EXE подготовлен: $((Get-Item 'artifacts/package/1CBaseManager.exe').Length) байт"
 
-          artifacts/package/ИНСТРУКЦИЯ.md
+      - name: Проверка опубликованного EXE (--version)
+        shell: pwsh
+        run: |
+          try {
+            $exe = (Resolve-Path 'artifacts/win-x64/1CBaseManager.exe').Path
+            if (-not (Test-Path $exe)) { throw "EXE не найден: $exe" }
+            Write-Host "Запуск: $exe --version"
+            $psi = [System.Diagnostics.ProcessStartInfo]::new($exe, '--version')
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+            $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $outTask = $proc.StandardOutput.ReadToEndAsync()
+            $errTask = $proc.StandardError.ReadToEndAsync()
+            if (-not $proc.WaitForExit(60000)) {
+              try { $proc.Kill() } catch {}
+              throw "EXE не завершился за 60 с (--version)"
+            }
+            $out = $outTask.GetAwaiter().GetResult()
+            $err = $errTask.GetAwaiter().GetResult()
+            Write-Host "exit: $($proc.ExitCode)"
+            Write-Host "stdout: [$out]"
+            if ($err) { Write-Host "stderr: [$err]" }
+            if ($proc.ExitCode -ne 0) { throw "EXE завершился с кодом $($proc.ExitCode); stdout=[$out]; stderr=[$err]" }
+            if ($out -notmatch '(?<v>\d+\.\d+\.\d+)') { throw "EXE не ответил версией; stdout=[$out]" }
+            if ($Matches['v'] -ne '${{ steps.version.outputs.version }}') {
+              throw "Версия EXE ($($Matches['v'])) не совпадает с тегом (${{ steps.version.outputs.version }})"
+            }
+            Write-Host "Smoke-проверка EXE пройдена: версия $($Matches['v'])"
+          } catch {
+            $msg = $_.Exception.Message -replace "`n", ' | '
+            Write-Output "::error title=SMOKE FAILED::$msg"
+            exit 1
+          }
 
-          artifacts/package/SIGNATURE.txt
+      - name: Подпись EXE
+        shell: pwsh
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+        run: |
+          $exe = (Resolve-Path 'artifacts/win-x64/1CBaseManager.exe').Path
+          $pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+          $password = $env:SIGN_PFX_PASSWORD
+          if ($env:SIGN_PFX_BASE64) {
+            Write-Host "Подпись: сертификат из секрета SIGN_PFX_BASE64"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+          }
+          else {
+            Write-Host "Подпись: самоподписанный сертификат (секрет SIGN_PFX_BASE64 не задан)"
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=1CBaseManager, O=1CBaseManager, OU=Build" `
+              -KeyExportPolicy Exportable -KeyUsage DigitalSignature -NotAfter (Get-Date).AddYears(3) `
+              -CertStoreLocation Cert:\CurrentUser\My -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
+            $password = [guid]::NewGuid().ToString('N')
+            $pwd = ConvertTo-SecureString -String $password -Force -AsPlainText
+            Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $pwd | Out-Null
+          }
+          $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signTool) { throw "signtool.exe не найден (Windows SDK)" }
+          & $signTool.FullName sign /f $pfx /p $password /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "Timestamp-сервер недоступен — подписываю без метки времени"
+            & $signTool.FullName sign /f $pfx /p $password /fd SHA256 $exe
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Подпись не удалась: код $LASTEXITCODE" }
+          Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -eq 'NotSigned') { throw "EXE остался без подписи" }
+          Write-Host "Подпись: $($sig.Status); $($sig.SignerCertificate.Subject)"
 
-          artifacts/package/config.example.json
+          # Подпись меняет файл: обновляем копию в пакете и считаем SHA256 ПОСЛЕ подписи.
+          Copy-Item $exe 'artifacts/package/1CBaseManager.exe' -Force
+          $hash = (Get-FileHash 'artifacts/package/1CBaseManager.exe' -Algorithm SHA256).Hash
+          "$hash  1CBaseManager.exe" | Out-File -Encoding utf8 'artifacts/package/1CBaseManager.sha256.txt'
+          "Подпись: $($sig.SignerCertificate.Subject)" | Out-File -Encoding utf8 'artifacts/package/SIGNATURE.txt'
+          "Отпечаток: $($sig.SignerCertificate.Thumbprint)" | Out-File -Append -Encoding utf8 'artifacts/package/SIGNATURE.txt'
+          "Статус: $($sig.Status)" | Out-File -Append -Encoding utf8 'artifacts/package/SIGNATURE.txt'
+          if (-not $env:SIGN_PFX_BASE64) {
+            "Сертификат самоподписанный: Windows покажет предупреждение SmartScreen. Для продакшена задайте секреты SIGN_PFX_BASE64 и SIGN_PFX_PASSWORD." |
+              Out-File -Append -Encoding utf8 'artifacts/package/SIGNATURE.txt'
+          }
+          Write-Host "SHA256 подписанного EXE: $hash"
 
-          '
-        retention-days: 90
-        if-no-files-found: error
-    - name: Краткое описание сборки
-      shell: pwsh
-      run: '@"
+      - name: Артефакты сборки
+        uses: actions/upload-artifact@v5
+        with:
+          name: 1CBaseManager-win-x64
+          path: |
+            artifacts/package/1CBaseManager.exe
+            artifacts/package/1CBaseManager.sha256.txt
+            artifacts/package/SIGNATURE.txt
+            artifacts/package/INSTRUCTION.md
+            artifacts/package/ИНСТРУКЦИЯ.md
+            artifacts/package/config.example.json
+          retention-days: 90
+          if-no-files-found: error
 
-        ### Менеджер баз 1С — сборка ${{ steps.version.outputs.version }}
+      - name: Краткое описание сборки
+        shell: pwsh
+        run: |
+          @"
+          ### Менеджер баз 1С — сборка ${{ steps.version.outputs.version }}
+          - EXE: ``1CBaseManager.exe`` (Windows x64, без установки .NET)
+          - SHA256: ``$(Get-Content artifacts/package/1CBaseManager.sha256.txt | ForEach-Object { $_.Split(' ')[0] })``
+          - Скачать: вкладка **Actions → эта сборка → Artifacts**, либо Release **latest**
+          "@ >> $env:GITHUB_STEP_SUMMARY
 
-        - EXE: ``1CBaseManager.exe`` (Windows x64, без установки .NET)
+  build-x86:
+    name: Сборка win-x86
+    runs-on: windows-latest
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v5
+      - name: Установить .NET SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: Публикация win-x86
+        shell: pwsh
+        run: |
+          dotnet publish src/OneCBaseManager/OneCBaseManager.csproj `
+            -c Release -r win-x86 --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=none -p:DebugSymbols=false `
+            -o artifacts/win-x86
+          New-Item -ItemType Directory -Force -Path artifacts/package-x86 | Out-Null
+          Copy-Item 'artifacts/win-x86/1CBaseManager.exe' 'artifacts/package-x86/1CBaseManager.exe'
+          Copy-Item 'docs/GUIDE.md' 'artifacts/package-x86/INSTRUCTION.md' -ErrorAction SilentlyContinue
+      - name: Проверка EXE x86 (--version)
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'artifacts/package-x86/1CBaseManager.exe').Path
+          $psi = [System.Diagnostics.ProcessStartInfo]::new($exe, '--version')
+          $psi.RedirectStandardOutput = $true
+          $psi.UseShellExecute = $false
+          $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          $readTask = $proc.StandardOutput.ReadToEndAsync()
+          if (-not $proc.WaitForExit(60000)) { try { $proc.Kill() } catch {}; throw "EXE x86 не завершился" }
+          $out = $readTask.GetAwaiter().GetResult()
+          Write-Host "stdout: [$out]"
+          if ($proc.ExitCode -ne 0) { throw "EXE x86 завершился с кодом $($proc.ExitCode)" }
+          if ($out -notmatch '\d+\.\d+\.\d+') { throw "EXE x86 не ответил версией: $out" }
+      - name: Подпись EXE x86
+        shell: pwsh
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+        run: |
+          $exe = (Resolve-Path 'artifacts/package-x86/1CBaseManager.exe').Path
+          $pfx = Join-Path $env:RUNNER_TEMP 'sign-x86.pfx'
+          $password = $env:SIGN_PFX_PASSWORD
+          if ($env:SIGN_PFX_BASE64) {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+          }
+          else {
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=1CBaseManager, O=1CBaseManager, OU=Build" `
+              -KeyExportPolicy Exportable -KeyUsage DigitalSignature -NotAfter (Get-Date).AddYears(3) `
+              -CertStoreLocation Cert:\CurrentUser\My -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
+            $password = [guid]::NewGuid().ToString('N')
+            Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString -String $password -Force -AsPlainText) | Out-Null
+          }
+          $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signTool) { throw "signtool.exe не найден" }
+          & $signTool.FullName sign /f $pfx /p $password /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe 2>$null
+          if ($LASTEXITCODE -ne 0) { & $signTool.FullName sign /f $pfx /p $password /fd SHA256 $exe }
+          if ($LASTEXITCODE -ne 0) { throw "Подпись win-x86 не удалась" }
+          Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -eq 'NotSigned') { throw "EXE x86 остался без подписи" }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          "$hash  1CBaseManager.exe (win-x86)" | Out-File -Encoding utf8 'artifacts/package-x86/1CBaseManager.sha256.txt'
+          "Подпись: $($sig.SignerCertificate.Subject)" | Out-File -Encoding utf8 'artifacts/package-x86/SIGNATURE.txt'
+          Write-Host "Подпись x86: $($sig.Status); SHA256: $hash"
+      - name: Артефакт win-x86
+        uses: actions/upload-artifact@v5
+        with:
+          name: 1CBaseManager-win-x86
+          path: |
+            artifacts/package-x86/1CBaseManager.exe
+            artifacts/package-x86/1CBaseManager.sha256.txt
+            artifacts/package-x86/SIGNATURE.txt
+            artifacts/package-x86/INSTRUCTION.md
+          retention-days: 90
+          if-no-files-found: error
 
-        - SHA256: ``$(Get-Content artifacts/package/1CBaseManager.sha256.txt | ForEach-Object
-        { $_.Split('' '')[0] })``
-
-        - Скачать: вкладка **Actions → эта сборка → Artifacts**, либо Release **latest**
-
-        "@ >> $env:GITHUB_STEP_SUMMARY
-
-        '
   release-latest:
     name: Релиз latest
-    needs:
-    - build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' || (github.event_name
-      == 'workflow_dispatch' && inputs.publish_release)
+    needs: [build, build-x86]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release)
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-    - name: Получить код
-      uses: actions/checkout@v5
-    - name: Скачать собранные артефакты (x64)
-      uses: actions/download-artifact@v5
-      with:
-        name: 1CBaseManager-win-x64
-        path: artifacts
-    - name: Собрать zip
-      run: 'cd artifacts
+      - name: Получить код
+        uses: actions/checkout@v5
 
-        zip -9 "1CBaseManager-win-x64.zip" 1CBaseManager.exe 1CBaseManager.sha256.txt
-        SIGNATURE.txt INSTRUCTION.md ИНСТРУКЦИЯ.md config.example.json
+      - name: Скачать собранные артефакты (x64)
+        uses: actions/download-artifact@v5
+        with:
+          name: 1CBaseManager-win-x64
+          path: artifacts
+      - name: Скачать собранные артефакты (x86)
+        uses: actions/download-artifact@v5
+        with:
+          name: 1CBaseManager-win-x86
+          path: artifacts/x86
 
-        '
-    - name: Публикация (тег latest)
-      uses: softprops/action-gh-release@v2
-      with:
-        tag_name: latest
-        name: Последняя сборка (latest)
-        body: 'Автоматическая сборка из ветки main (коммит ${{ github.sha }}).
+      - name: Подготовить x86-файлы
+        run: |
+          cd artifacts
+          cp x86/1CBaseManager.exe "1CBaseManager-x86.exe"
+          cp x86/1CBaseManager.sha256.txt "1CBaseManager-x86.sha256.txt"
+          cp x86/SIGNATURE.txt "SIGNATURE-x86.txt"
+          ls -la
 
-          Скачайте `1CBaseManager.exe` и запустите от имени администратора.
+      - name: Собрать zip
+        run: |
+          cd artifacts
+          zip -9 "1CBaseManager-win-x64.zip" 1CBaseManager.exe 1CBaseManager.sha256.txt SIGNATURE.txt INSTRUCTION.md ИНСТРУКЦИЯ.md config.example.json
 
-          Подробности — в `INSTRUCTION.md` (рус.) и `docs/GUIDE.md`.
+      - name: Публикация (тег latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "Последняя сборка (latest)"
+          body: |
+            Автоматическая сборка из ветки main (коммит ${{ github.sha }}).
+            Скачайте `1CBaseManager.exe` и запустите от имени администратора.
+            Подробности — в `INSTRUCTION.md` (рус.) и `docs/GUIDE.md`.
+          files: |
+            artifacts/1CBaseManager.exe
+            artifacts/1CBaseManager.sha256.txt
+            artifacts/SIGNATURE.txt
+            artifacts/1CBaseManager-x86.exe
+            artifacts/1CBaseManager-x86.sha256.txt
+            artifacts/SIGNATURE-x86.txt
+            artifacts/INSTRUCTION.md
+            artifacts/config.example.json
+            artifacts/1CBaseManager-win-x64.zip
+          make_latest: true
 
-          '
-        files: 'artifacts/1CBaseManager.exe
-
-          artifacts/1CBaseManager.sha256.txt
-
-          artifacts/SIGNATURE.txt
-
-          artifacts/INSTRUCTION.md
-
-          artifacts/config.example.json
-
-          artifacts/1CBaseManager-win-x64.zip'
-        make_latest: true
   release-tag:
     name: Релиз по тегу
-    needs:
-    - build
+    needs: [build, build-x86]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-    - name: Скачать собранные артефакты (x64)
-      uses: actions/download-artifact@v5
-      with:
-        name: 1CBaseManager-win-x64
-        path: artifacts
-    - name: Публикация релиза
-      uses: softprops/action-gh-release@v2
-      with:
-        name: Менеджер баз 1С ${{ github.ref_name }}
-        body: 'Релиз ${{ github.ref_name }}.
+      - name: Скачать собранные артефакты (x64)
+        uses: actions/download-artifact@v5
+        with:
+          name: 1CBaseManager-win-x64
+          path: artifacts
+      - name: Скачать собранные артефакты (x86)
+        uses: actions/download-artifact@v5
+        with:
+          name: 1CBaseManager-win-x86
+          path: artifacts/x86
 
-          EXE для Windows x64, не требует установленного .NET.
-
-          '
-        files: 'artifacts/1CBaseManager.exe
-
-          artifacts/1CBaseManager.sha256.txt
-
-          artifacts/SIGNATURE.txt
-
-          artifacts/INSTRUCTION.md
-
-          artifacts/config.example.json'
+      - name: Публикация релиза
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Менеджер баз 1С ${{ github.ref_name }}"
+          body: |
+            Релиз ${{ github.ref_name }}.
+            EXE для Windows x64, не требует установленного .NET.
+          files: |
+            artifacts/1CBaseManager.exe
+            artifacts/1CBaseManager.sha256.txt
+            artifacts/SIGNATURE.txt
+            artifacts/1CBaseManager-x86.exe
+            artifacts/1CBaseManager-x86.sha256.txt
+            artifacts/SIGNATURE-x86.txt
+            artifacts/INSTRUCTION.md
+            artifacts/config.example.json
