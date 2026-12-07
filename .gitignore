@@ -11,3 +11,6 @@ publish/
 *.log
 __pycache__/
 *.pyc
+
+# Временные файлы поиска картинок
+image-search/
