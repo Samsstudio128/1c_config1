@@ -512,10 +512,10 @@ public sealed class V8iDocument
         }
 
         // Порт по умолчанию можно не писать — убираем, чтобы сравнение не зависело от формы записи.
-        value = Regex.Replace(value, "port\s*=\s*\"?1540\"?\s*;?", string.Empty, RegexOptions.IgnoreCase);
+        value = Regex.Replace(value, @"port\s*=\s*""?1540""?\s*;?", string.Empty, RegexOptions.IgnoreCase);
 
-        // Пустые значения не должны мешать: «Srvr="";» и отсутствие Srvr — одно и то же.
-        value = Regex.Replace(value, "(srvr|ref|file|port)\s*=\s*\"\"\s*;?", string.Empty, RegexOptions.IgnoreCase);
+        // Пустые значения не должны мешать: Srvr="" и отсутствие Srvr — одно и то же.
+        value = Regex.Replace(value, @"(srvr|ref|file|port)\s*=\s*""""\s*;?", string.Empty, RegexOptions.IgnoreCase);
 
         return value.TrimEnd(';');
     }
