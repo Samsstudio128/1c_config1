@@ -155,9 +155,10 @@ internal sealed class MainForm : Form
         // Постоянная кнопка проверки обновлений. Раньше кнопка появлялась ТОЛЬКО когда
         // обновление уже найдено, поэтому при последней версии пользователь её не видел
         // и не мог проверить вручную.
-        // Откат: появляется после первого применения, пока настройки не применены заново.
+        // Откат: создаём, но в панель НЕ добавляем. Невидимая кнопка в FlowLayoutPanel
+        // остаётся в раскладке с размером по умолчанию и перекрывает соседей —
+        // её добавляет updateRollbackButton(), когда есть что отменять.
         rollbackButton = Ui.Button("Отменить применение", onClick: (_, _) => rollbackLastApply());
-        rollbackButton.Visible = false;
         rollbackButton.ForeColor = Theme.AccentDark;
         updateCheckButton = Ui.Button("Проверить обновления", onClick: (_, _) => checkUpdatesInteractive());
         updateButton = Ui.Button("Скачать обновление", onClick: (_, _) => showUpdate());
@@ -189,7 +190,6 @@ internal sealed class MainForm : Form
         actions.Width = 1100;
         actions.Controls.Add(applyButton);
         actions.Controls.Add(previewButton);
-        actions.Controls.Add(rollbackButton);
         actions.Controls.Add(settingsButton);
         actions.Controls.Add(configButton);
         actions.Controls.Add(docsButton);
@@ -903,12 +903,30 @@ internal sealed class MainForm : Form
     /// <summary>Кнопка отката на главном экране видна только когда есть что отменять.</summary>
     private void updateRollbackButton()
     {
-        if (rollbackButton is null)
+        if (rollbackButton is null || actionsPanel is null)
         {
             return;
         }
 
-        rollbackButton.Visible = lastApplyReport is not null;
+        var shouldShow = lastApplyReport is not null;
+        var isShown = actionsPanel.Controls.Contains(rollbackButton);
+
+        if (shouldShow && !isShown)
+        {
+            // Встаёт сразу после «Предпросмотра» — рядом с основным действием.
+            var index = actionsPanel.Controls.IndexOf(previewButton);
+            actionsPanel.Controls.Add(rollbackButton);
+            if (index >= 0)
+            {
+                actionsPanel.Controls.SetChildIndex(rollbackButton, index + 1);
+            }
+        }
+        else if (!shouldShow && isShown)
+        {
+            actionsPanel.Controls.Remove(rollbackButton);
+        }
+
+        bottomHelper?.Apply();
     }
 
     /// <summary>Откат по кнопке из главного окна: с подтверждением.</summary>
