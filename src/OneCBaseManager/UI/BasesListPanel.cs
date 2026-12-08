@@ -93,6 +93,7 @@ internal sealed class BasesListPanel : Panel
         toolbar.Controls.Add(Ui.Button("Вверх", onClick: (_, _) => move(-1)));
         toolbar.Controls.Add(Ui.Button("Вниз", onClick: (_, _) => move(1)));
         toolbar.Controls.Add(Ui.Button("Проверить доступность", onClick: (_, _) => checkSelected()));
+        toolbar.Controls.Add(Ui.Button("Кому подключать…", onClick: (_, _) => bulkAudience()));
 
         // AutoSize по высоте: при масштабе 150 % текст подсказки занимает 2 строки,
         // и фиксированные 34 px обрезали вторую.
@@ -100,7 +101,7 @@ internal sealed class BasesListPanel : Panel
         {
             Dock = DockStyle.Bottom,
             AutoSize = true,
-            Text = "Двойной щелчок по строке — редактировать. Клавиша Delete — удалить. Порядок в списке — порядок баз в окне запуска 1С.",
+            Text = "Двойной щелчок по строке — редактировать. Delete — удалить. Выделите несколько строк (Ctrl) и нажмите «Кому подключать…», чтобы назначить аудиторию сразу всем.",
             Font = new Font("Segoe UI", 8.75f),
             ForeColor = Theme.TextSecondary,
             Padding = new Padding(12, 4, 12, 6),
@@ -234,6 +235,40 @@ internal sealed class BasesListPanel : Panel
 
         bases.Remove(entry);
         refreshAndNotify();
+    }
+
+    /// <summary>
+    /// Массовое назначение аудитории: выделенные строки, а если ничего не выделено —
+    /// диалог предложит выбрать базы самому. Так кнопка полезна в обоих случаях.
+    /// </summary>
+    private void bulkAudience()
+    {
+        if (bases.Count == 0)
+        {
+            MessageBox.Show(FindForm(), "Список баз пуст — назначать нечего.", "Кому подключать",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var selected = list.SelectedItems.Cast<ListViewItem>()
+            .Select(item => item.Tag as InfoBaseEntry)
+            .Where(entry => entry is not null)
+            .Select(entry => entry!)
+            .ToList();
+
+        var targets = selected.Count > 0 ? selected : bases;
+
+        using var form = new BulkAudienceForm(targets, environment);
+        if (form.ShowDialog(FindForm()) != DialogResult.OK)
+        {
+            return;
+        }
+
+        refreshAndNotify();
+        MessageBox.Show(FindForm(),
+            $"Аудитория изменена у баз: {form.ChangedCount}.\n"
+            + "Нажмите «Применить для всех пользователей», чтобы изменения дошли до 1С.",
+            "Кому подключать", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private void move(int delta)

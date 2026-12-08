@@ -24,7 +24,13 @@ public sealed class AppConfig
     /// </summary>
     public string CommonListFileName { get; set; } = "1CBaseManager.v8i";
 
-    /// <summary>Дописывать список баз в личные ibases.v8i всех пользователей (в дополнение к общему списку).</summary>
+    /// <summary>
+    /// Обновлять личные файлы пользователей (ibases.v8i и 1CEStart.cfg).
+    /// Выключение означает «настраивать только компьютер целиком»: общий список
+    /// и общий 1CEStart.cfg пишутся, а профили не трогаются. Персональные базы
+    /// (аудитория «только выбранным») в этом случае всё равно применяются —
+    /// иначе они не попали бы никуда.
+    /// </summary>
     public bool UpdateUserProfiles { get; set; } = true;
 
     /// <summary>

@@ -30,6 +30,15 @@ internal sealed class MainForm : Form
     private UpdateInfo? availableUpdate;
     private BottomBarLayout? bottomHelper;
 
+    /// <summary>Кнопка «Отменить последнее применение»: видна только когда есть что отменять.</summary>
+    private Button? rollbackButton;
+
+    /// <summary>Отчёт последнего успешного применения — снимок для отката.</summary>
+    private ApplyReport? lastApplyReport;
+
+    /// <summary>Плитка «всё ли в порядке» под шапкой.</summary>
+    private FlowLayoutPanel? healthPanel;
+
     public MainForm(ConfigStore store, IEnvironmentInfo environment, string version = "", bool autoApply = false)
     {
         this.store = store;
@@ -104,6 +113,11 @@ internal sealed class MainForm : Form
 
         Controls.Add(header);
 
+        // Плитка состояния: короткий ответ на вопрос «всё ли в порядке?».
+        // Раньше эти сведения приходилось собирать глазами по списку и журналу.
+        healthPanel = buildHealthPanel();
+        Controls.Add(healthPanel);
+
         // Нижняя панель действий.
         // Раньше кнопки стояли на фиксированных X-координатах (330, 460, 570, …).
         // Шрифты в пунктах растут вместе с масштабом Windows (125–150 %), а координаты — нет,
@@ -141,6 +155,10 @@ internal sealed class MainForm : Form
         // Постоянная кнопка проверки обновлений. Раньше кнопка появлялась ТОЛЬКО когда
         // обновление уже найдено, поэтому при последней версии пользователь её не видел
         // и не мог проверить вручную.
+        // Откат: появляется после первого применения, пока настройки не применены заново.
+        rollbackButton = Ui.Button("Отменить применение", onClick: (_, _) => rollbackLastApply());
+        rollbackButton.Visible = false;
+        rollbackButton.ForeColor = Theme.AccentDark;
         updateCheckButton = Ui.Button("Проверить обновления", onClick: (_, _) => checkUpdatesInteractive());
         updateButton = Ui.Button("Скачать обновление", onClick: (_, _) => showUpdate());
         // В панель НЕ добавляем: невидимая кнопка в FlowLayoutPanel остаётся
@@ -149,7 +167,7 @@ internal sealed class MainForm : Form
         updateButton.BackColor = Theme.YellowSoft;
         updateButton.ForeColor = Theme.AccentDark;
         updateButton.FlatAppearance.BorderColor = Theme.Yellow;
-        foreach (var button in new[] { previewButton, settingsButton, configButton, docsButton, checkButton, updateCheckButton, updateButton })
+        foreach (var button in new[] { previewButton, rollbackButton, settingsButton, configButton, docsButton, checkButton, updateCheckButton, updateButton })
         {
             button.Margin = new Padding(0, 0, 8, 8);
         }
@@ -168,6 +186,7 @@ internal sealed class MainForm : Form
         actions.Width = 1100;
         actions.Controls.Add(applyButton);
         actions.Controls.Add(previewButton);
+        actions.Controls.Add(rollbackButton);
         actions.Controls.Add(settingsButton);
         actions.Controls.Add(configButton);
         actions.Controls.Add(docsButton);
@@ -383,6 +402,271 @@ internal sealed class MainForm : Form
         var enabled = config.Bases.Count(b => b.Enabled);
         countLabel.Text = $"Базы: {config.Bases.Count} (включено {enabled})";
         configPathLabel.Text = store.ConfigPath;
+        updateHealth();
+    }
+
+    /// <summary>
+    /// Плитка состояния. Показывает то, что нельзя увидеть в списке баз одним взглядом:
+    /// подключён ли общий список, сколько профилей охвачено, когда применялось в последний раз.
+    /// </summary>
+    private FlowLayoutPanel buildHealthPanel()
+    {
+        var panel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 76,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            AutoScroll = true,
+            BackColor = Theme.PageBack,
+            Padding = new Padding(16, 8, 16, 4),
+        };
+
+        healthTiles["bases"] = makeTile("Базы", "—", "Сколько баз включено из общего числа");
+        healthTiles["common"] = makeTile("Общий список", "—", "Подключён ли общий список баз в 1CEStart.cfg");
+        healthTiles["profiles"] = makeTile("Профили", "—", "Сколько профилей пользователей найдено на компьютере");
+        healthTiles["applied"] = makeTile("Последнее применение", "—", "Когда настройки последний раз доходили до 1С");
+
+        foreach (var tile in healthTiles.Values)
+        {
+            panel.Controls.Add(tile);
+        }
+
+        panel.HandleCreated += (_, _) => updateHealth();
+        panel.Resize += (_, _) => layoutTiles(panel);
+
+        return panel;
+    }
+
+    private readonly Dictionary<string, Panel> healthTiles = new();
+
+    private Panel makeTile(string caption, string value, string hint)
+    {
+        var tile = new Panel
+        {
+            Width = 230,
+            Height = 58,
+            BackColor = Theme.CardBack,
+            Margin = new Padding(0, 0, 10, 0),
+            Padding = new Padding(12, 6, 12, 6),
+            BorderStyle = BorderStyle.FixedSingle,
+        };
+
+        var captionLabel = new Label
+        {
+            Text = caption,
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = Theme.TextSecondary,
+            AutoSize = true,
+            Location = new Point(12, 6),
+        };
+
+        var valueLabel = new Label
+        {
+            Name = "value",
+            Text = value,
+            Font = new Font("Segoe UI Semibold", 12f),
+            ForeColor = Theme.TextPrimary,
+            AutoSize = false,
+            Height = 26,
+            Location = new Point(12, 24),
+            Width = 200,
+            AutoEllipsis = true,
+        };
+
+        tile.Controls.Add(captionLabel);
+        tile.Controls.Add(valueLabel);
+        toolTip.SetToolTip(tile, hint);
+        toolTip.SetToolTip(valueLabel, hint);
+
+        // Клик по плитке «Общий список» открывает файл — частый вопрос «а он точно есть?».
+        tile.Cursor = Cursors.Hand;
+        tile.Click += (_, _) => onTileClick(caption);
+        valueLabel.Click += (_, _) => onTileClick(caption);
+
+        return tile;
+    }
+
+    private void onTileClick(string caption)
+    {
+        if (caption == "Общий список")
+        {
+            var path = config.GetCommonListPath(environment);
+            if (File.Exists(path))
+            {
+                openPath(path);
+            }
+            else
+            {
+                MessageBox.Show(this,
+                    "Общий список ещё не создан. Нажмите «Применить для всех пользователей».",
+                    "Общий список", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+        else if (caption == "Базы")
+        {
+            showPreflight();
+        }
+    }
+
+    /// <summary>Открывает файл или папку средствами Windows; ошибки не критичны.</summary>
+    private void openPath(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                Process.Start(new ProcessStartInfo("notepad.exe", $"\"{path}\"") { UseShellExecute = true });
+            }
+            else if (Directory.Exists(path))
+            {
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            else
+            {
+                MessageBox.Show(this, "Файл не найден:\n" + path, "Открытие",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Не удалось открыть:\n" + ex.Message, "Открытие",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void layoutTiles(FlowLayoutPanel panel)
+    {
+        if (panel.Controls.Count == 0)
+        {
+            return;
+        }
+
+        var available = panel.ClientSize.Width - panel.Padding.Horizontal - 2;
+        var gap = 10;
+        var count = panel.Controls.Count;
+        var width = Math.Max(150, (available - gap * (count - 1)) / count);
+
+        foreach (Control tile in panel.Controls)
+        {
+            tile.Width = width;
+            foreach (Control child in tile.Controls)
+            {
+                if (child.Name == "value")
+                {
+                    child.Width = width - 28;
+                }
+            }
+        }
+    }
+
+    private void updateHealth()
+    {
+        if (healthTiles.Count == 0)
+        {
+            return;
+        }
+
+        var enabled = config.Bases.Count(b => b.Enabled);
+        var total = config.Bases.Count;
+
+        setTile("bases",
+            total == 0 ? "пусто" : $"{enabled} из {total}",
+            enabled == 0 ? Theme.Error : (enabled < total ? Theme.Warning : Theme.Success));
+
+        // Общий список: файл есть и прописан в общем 1CEStart.cfg.
+        var commonPath = config.GetCommonListPath(environment);
+        var cfgPath = PathUtil.Combine(environment.ProgramData1CStartDirectory, "1CEStart.cfg");
+        var hasCommonFile = File.Exists(commonPath);
+        var linked = false;
+        if (File.Exists(cfgPath))
+        {
+            try
+            {
+                var cfg = OneCStartConfigFile.Load(RealFileSystem.Instance, cfgPath);
+                linked = cfg.GetValues(OneCStartConfigFile.CommonInfoBasesKey)
+                    .Any(v => PathUtil.AreEqual(v.Trim(), commonPath));
+            }
+            catch
+            {
+                linked = false;
+            }
+        }
+
+        if (!config.ManageCommonFile)
+        {
+            setTile("common", "выключен", Theme.TextSecondary, "Управление общим списком отключено в настройках");
+        }
+        else if (!hasCommonFile)
+        {
+            setTile("common", "не создан", Theme.Warning, "Общий список появится после первого применения");
+        }
+        else if (!linked)
+        {
+            setTile("common", "не подключён", Theme.Warning, "Файл есть, но не прописан в 1CEStart.cfg — нажмите «Применить»");
+        }
+        else
+        {
+            setTile("common", "подключён", Theme.Success);
+        }
+
+        var profiles = 0;
+        try
+        {
+            profiles = new ConfigApplyService(RealFileSystem.Instance, environment).DiscoverUserProfiles().Count;
+        }
+        catch
+        {
+            profiles = 0;
+        }
+
+        // Сколько профилей реально получают базы: через общий список — все.
+        if (config.ManageCommonFile && linked)
+        {
+            setTile("profiles", $"{profiles} (общий)", Theme.Success);
+        }
+        else
+        {
+            setTile("profiles", profiles.ToString(), profiles == 0 ? Theme.Warning : Theme.TextPrimary,
+                profiles == 0 ? "Профили не найдены — базы получат только те, у кого есть личные настройки" : null);
+        }
+
+        var applied = config.LastAppliedUtc;
+        if (string.IsNullOrWhiteSpace(applied)
+            || !DateTime.TryParse(applied, null, System.Globalization.DateTimeStyles.RoundtripKind, out var when))
+        {
+            setTile("applied", "не применялось", Theme.Warning, "Нажмите «Применить для всех пользователей»");
+        }
+        else
+        {
+            var age = DateTime.UtcNow - when.ToUniversalTime();
+            var text = age.TotalMinutes < 2 ? "только что"
+                : age.TotalHours < 1 ? $"{(int)age.TotalMinutes} мин назад"
+                : age.TotalDays < 1 ? $"{(int)age.TotalHours} ч назад"
+                : $"{(int)age.TotalDays} дн назад";
+            setTile("applied", text, age.TotalDays <= 30 ? Theme.Success : Theme.Warning,
+                "Локальное время: " + when.ToLocalTime().ToString("dd.MM.yyyy HH:mm"));
+        }
+    }
+
+    private void setTile(string key, string value, Color color, string? hint = null)
+    {
+        if (!healthTiles.TryGetValue(key, out var tile))
+        {
+            return;
+        }
+
+        var label = tile.Controls.Find("value", searchAllChildren: false).FirstOrDefault();
+        if (label is not null)
+        {
+            label.Text = value;
+            label.ForeColor = color;
+            if (hint is not null)
+            {
+                toolTip.SetToolTip(tile, hint);
+                toolTip.SetToolTip(label, hint);
+            }
+        }
     }
 
     private void saveSilently()
@@ -534,12 +818,109 @@ internal sealed class MainForm : Form
             }
         }
 
-        using var resultForm = new ApplyResultForm(report, dryRun, logText);
+        // Новое применение делает прежний снимок отката неактуальным: он вернул бы
+        // файлы к состоянию ещё более раннего запуска, чем ожидает пользователь.
+        if (!dryRun && report.Success && report.Changes.Count > 0)
+        {
+            lastApplyReport = null;
+            updateRollbackButton();
+        }
+
+        // Откат прямо из окна результата: администратор видит дифф и может
+        // передумать, не разыскивая .bak вручную.
+        var lastReport = report;
+        using var resultForm = new ApplyResultForm(report, dryRun, logText, stored => rollbackReport(stored));
         resultForm.ShowDialog(this);
+
+        if (!dryRun && report.Errors.Count == 0 && report.Changes.Count > 0)
+        {
+            // Сохраняем отчёт последнего применения для кнопки в главном окне:
+            // окно результата можно закрыть, а передумать — позже.
+            lastApplyReport = lastReport;
+            updateRollbackButton();
+        }
 
         if (!dryRun && report.Errors.Count == 0)
         {
             offerRestart1C();
+        }
+    }
+
+    /// <summary>
+    /// Возвращает файлы 1С к состоянию до применения. Используется и кнопкой
+    /// в окне результата, и кнопкой на главном экране.
+    /// </summary>
+    private RollbackReport rollbackReport(ApplyReport report)
+    {
+        var service = new RollbackService(RealFileSystem.Instance, path =>
+        {
+            log("ОТКАТ: восстанавливаю " + path);
+        });
+
+        var result = service.Rollback(report);
+        foreach (var line in result.Restored)
+        {
+            log("возвращён: " + line);
+        }
+
+        foreach (var line in result.Removed)
+        {
+            log("удалён созданный файл: " + line);
+        }
+
+        foreach (var line in result.Skipped)
+        {
+            log("пропущен: " + line);
+        }
+
+        foreach (var line in result.Errors)
+        {
+            log("ОШИБКА ОТКАТА: " + line);
+        }
+
+        store.Log("=== Откат применения: " + result.Summary + " ===");
+        statusLabel.Text = result.Success ? "Изменения отменены" : "Откат выполнен частично";
+        statusLabel.ForeColor = result.Success ? Theme.Success : Theme.Error;
+
+        if (result.Success)
+        {
+            lastApplyReport = null;
+            updateRollbackButton();
+        }
+
+        return result;
+    }
+
+    /// <summary>Кнопка отката на главном экране видна только когда есть что отменять.</summary>
+    private void updateRollbackButton()
+    {
+        if (rollbackButton is null)
+        {
+            return;
+        }
+
+        rollbackButton.Visible = lastApplyReport is not null;
+    }
+
+    /// <summary>Откат по кнопке из главного окна: с подтверждением.</summary>
+    private void rollbackLastApply()
+    {
+        var report = lastApplyReport;
+        if (report is null)
+        {
+            return;
+        }
+
+        var answer = MessageBox.Show(this,
+            "Вернуть файлы 1С в состояние ДО последнего применения?\n\n"
+            + $"Затронуто файлов: {report.Changes.Count}.\n"
+            + "Если после этого менялись настройки, примените их заново.",
+            "Отменить последнее применение", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2);
+
+        if (answer == DialogResult.Yes)
+        {
+            rollbackReport(report);
         }
     }
 
