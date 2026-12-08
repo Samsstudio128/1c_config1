@@ -99,36 +99,122 @@ internal static class Program
         // Даём основному процессу время освободить файл: его закрывают сразу после запуска нас.
         for (var attempt = 0; attempt < 20; attempt++)
         {
+            if (!IsFileFree(target!))
+            {
+                Thread.Sleep(250);
+                continue;
+            }
+
+            // Замена через резервную копию: File.Copy(src, target) пишет ПРЯМО в целевой файл.
+            // Если на середине кончится место или пропадёт питание, останется обрезанный exe —
+            // программа перестанет запускаться, и восстановить её будет нечем.
+            // Поэтому: сначала отводим текущий файл в .old, затем ставим новый, затем убираем .old.
+            var backup = target + ".old";
             try
             {
-                File.Copy(source!, target!, overwrite: true);
+                if (File.Exists(backup))
+                {
+                    File.Delete(backup);
+                }
+
+                File.Move(target!, backup);
+
+                // Move не работает между дисками (скачанный файл может лежать на другом),
+                // поэтому переносим во временный файл рядом с целью и подменяем.
+                var staged = target + ".new";
                 try
                 {
-                    File.Delete(source!);
+                    File.Copy(source!, staged, overwrite: true);
+                    File.Move(staged, target!);
                 }
                 catch
                 {
-                    // Скачанный файл остался — не мешает работе.
+                    TryDelete(staged);
+                    throw;
                 }
 
-                WriteConsoleLine("Обновление установлено: " + target);
-                Process.Start(new ProcessStartInfo(target!) { UseShellExecute = true });
-                return 0;
+                TryDelete(source!);
             }
             catch (IOException)
             {
-                // Файл ещё занят — ждём и пробуем снова.
+                // Не удалось (файл занят/нет прав) — возвращаем старый файл на место,
+                // чтобы программа точно осталась рабочей.
+                RestoreBackup(backup, target!);
                 Thread.Sleep(250);
+                continue;
             }
             catch (Exception ex)
             {
+                RestoreBackup(backup, target!);
                 WriteConsoleLine("Не удалось заменить файл программы: " + ex.Message);
                 return 2;
             }
+
+            try
+            {
+                File.Delete(backup);
+            }
+            catch
+            {
+                // Останется .old рядом — не мешает запуску, удалится при следующем обновлении.
+            }
+
+            WriteConsoleLine("Обновление установлено: " + target);
+            Process.Start(new ProcessStartInfo(target!) { UseShellExecute = true });
+            return 0;
         }
 
         WriteConsoleLine("Не удалось заменить файл программы: он всё ещё занят.");
         return 2;
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            // Останется рядом — не мешает работе.
+        }
+    }
+
+    /// <summary>Можно ли переименовать файл: занятый exe переименовать нельзя.</summary>
+    private static bool IsFileFree(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Возвращает старый exe на место, если подмена не удалась.</summary>
+    private static void RestoreBackup(string backup, string target)
+    {
+        try
+        {
+            if (File.Exists(backup) && !File.Exists(target))
+            {
+                File.Move(backup, target);
+            }
+        }
+        catch
+        {
+            // Оставляем .old рядом: пользователь сможет переименовать вручную.
+        }
     }
 
     /// <summary>

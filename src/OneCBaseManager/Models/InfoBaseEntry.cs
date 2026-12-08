@@ -141,9 +141,36 @@ public sealed class InfoBaseEntry
         return Mode switch
         {
             ConnectionMode.File => $"File=\"{FilePath}\";",
-            ConnectionMode.Server => $"Srvr=\"{Server}\";Ref=\"{ServerBaseName}\";",
+            ConnectionMode.Server => BuildServerConnect(),
             _ => RawConnect ?? string.Empty,
         };
+    }
+
+    /// <summary>
+    /// Клиент-серверное подключение. Порт кластера в 1С — ОТДЕЛЬНЫЙ ключ Port,
+    /// а не часть имени сервера: «Srvr="srv-1c:1541"» 1С не понимает и база
+    /// не открывается. Администраторы часто пишут порт через двоеточие,
+    /// поэтому принимаем оба вида, а в файл всегда пишем правильный.
+    /// </summary>
+    private string BuildServerConnect()
+    {
+        var host = (Server ?? string.Empty).Trim();
+        var port = string.Empty;
+
+        var colon = host.LastIndexOf(':');
+        if (colon > 0 && int.TryParse(host[(colon + 1)..], out var parsedPort) && parsedPort is > 0 and <= 65535)
+        {
+            port = parsedPort.ToString();
+            host = host[..colon];
+        }
+
+        // Порт по умолчанию (1540) не пишем: так делает сама 1С, и строка короче.
+        if (port.Length > 0 && port != "1540")
+        {
+            return $"Srvr=\"{host}\";Port=\"{port}\";Ref=\"{ServerBaseName}\";";
+        }
+
+        return $"Srvr=\"{host}\";Ref=\"{ServerBaseName}\";";
     }
 
     /// <summary>Проверяет корректность полей. Возвращает список сообщений об ошибках.</summary>

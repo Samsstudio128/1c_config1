@@ -500,3 +500,128 @@ public class AuditRegressionTests
         Assert.Contains("C:\\personal", text);
     }
 }
+
+/// <summary>
+/// Второй заход аудита: порт кластера и настройка резервных копий.
+/// </summary>
+public class AuditRound2Tests
+{
+    // ── 1. Порт кластера пишется отдельным ключом Port ─────────────────────────
+    [Fact]
+    public void BuildConnect_WritesPortAsSeparateKey()
+    {
+        var entry = new InfoBaseEntry
+        {
+            Name = "Бухгалтерия",
+            Mode = ConnectionMode.Server,
+            Server = "srv-1c:1541",
+            ServerBaseName = "buh",
+        };
+
+        // «Srvr="srv-1c:1541"» 1С не понимает: порт должен быть отдельным ключом.
+        Assert.Equal("Srvr=\"srv-1c\";Port=\"1541\";Ref=\"buh\";", entry.BuildConnect());
+
+        // Порт по умолчанию не пишем — как сама 1С.
+        entry.Server = "srv-1c:1540";
+        Assert.Equal("Srvr=\"srv-1c\";Ref=\"buh\";", entry.BuildConnect());
+
+        entry.Server = "srv-1c";
+        Assert.Equal("Srvr=\"srv-1c\";Ref=\"buh\";", entry.BuildConnect());
+    }
+
+    // ── 2. Порт читается обратно при разборе файла ─────────────────────────────
+    [Fact]
+    public void ParseConnect_ReadsPortKey()
+    {
+        var mode = V8iDocument.ParseConnect(
+            "Srvr=\"srv-1c\";Port=\"1541\";Ref=\"buh\";",
+            out var server,
+            out var serverBase,
+            out _);
+
+        Assert.Equal(ConnectionMode.Server, mode);
+        Assert.Equal("srv-1c:1541", server);
+        Assert.Equal("buh", serverBase);
+    }
+
+    // ── 3. Круг «запись → чтение» сохраняет порт ───────────────────────────────
+    [Fact]
+    public void Port_SurvivesRoundTrip()
+    {
+        var entry = new InfoBaseEntry
+        {
+            Name = "Бухгалтерия",
+            Mode = ConnectionMode.Server,
+            Server = "srv-1c:1640",
+            ServerBaseName = "buh",
+        };
+
+        // Записываем через документ и читаем обратно — как при реальном применении.
+        var doc = new V8iDocument();
+        doc.Sections.Add(V8iDocument.FromEntry(entry));
+        var text = doc.Serialize();
+        Assert.Contains("Port=\"1640\"", text);
+
+        var restored = V8iDocument.Parse(text).Entries.Single();
+        Assert.Equal("srv-1c:1640", restored.Server);
+    }
+
+    // ── 4. Явный порт по умолчанию не создаёт дубль ────────────────────────────
+    [Fact]
+    public void NormalizeConnect_TreatsDefaultPortAsSameBase()
+    {
+        Assert.Equal(
+            V8iDocument.NormalizeConnect("Srvr=\"srv\";Ref=\"buh\";"),
+            V8iDocument.NormalizeConnect("Srvr=\"srv\";Port=\"1540\";Ref=\"buh\";"));
+
+        // Нестандартный порт — другая база, склеивать нельзя.
+        Assert.NotEqual(
+            V8iDocument.NormalizeConnect("Srvr=\"srv\";Ref=\"buh\";"),
+            V8iDocument.NormalizeConnect("Srvr=\"srv\";Port=\"1541\";Ref=\"buh\";"));
+    }
+
+    // ── 5. Настройка «Создавать резервные копии» действительно работает ────────
+    [Fact]
+    public void Apply_HonorsCreateBackupsSetting()
+    {
+        var env = FakeEnvironment.CreateStandard(out var fs);
+
+        var entry = new InfoBaseEntry
+        {
+            Name = "Бухгалтерия",
+            Mode = ConnectionMode.Server,
+            Server = "srv-1c",
+            ServerBaseName = "buh",
+        };
+
+        // Сначала файл существует, чтобы было что бэкапить.
+        var commonPath = Path.Combine(env.DataDirectory, "1c-lists", "1CBaseManager.v8i");
+        fs.EnsureDirectory(Path.GetDirectoryName(commonPath)!);
+        fs.WriteText(commonPath, "[Старая]\nConnect=Srvr=\"old\";Ref=\"old\";\n");
+
+        var config = new AppConfig
+        {
+            Bases = new List<InfoBaseEntry> { entry },
+            ManageCommonFile = true,
+            UpdateUserProfiles = false,
+            CreateBackups = false,
+        };
+
+        new ConfigApplyService(fs, env).Apply(config);
+
+        // Копий нет: пользователь выключил их осознанно.
+        Assert.Empty(fs.EnumerateFiles(env.DataDirectory).Where(f => f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)));
+
+        // С включённой настройкой копия появляется.
+        var withBackups = new AppConfig
+        {
+            Bases = new List<InfoBaseEntry> { entry },
+            ManageCommonFile = true,
+            UpdateUserProfiles = false,
+            CreateBackups = true,
+        };
+
+        new ConfigApplyService(fs, env).Apply(withBackups);
+        Assert.NotEmpty(fs.EnumerateFiles(env.DataDirectory).Where(f => f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)));
+    }
+}
