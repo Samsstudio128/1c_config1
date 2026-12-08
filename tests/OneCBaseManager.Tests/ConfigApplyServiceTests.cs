@@ -226,9 +226,14 @@ public class ConfigApplyServiceTests
         var report = service.Apply(ConfigWith(ServerBase()));
 
         Assert.True(report.Success);
-        var list = @"C:\Users\novikov\AppData\Roaming\1C\1CEStart\ibases.v8i";
-        Assert.True(fs.FileExists(list));
-        Assert.Contains("[Бухгалтерия]", fs.ReadText(list));
+
+        // Новый пользователь получает общую базу через общий список: программа
+        // прописывает ему в личный 1CEStart.cfg ссылку CommonInfoBases.
+        // Копия в ibases.v8i не нужна — иначе в окне 1С было бы две строки.
+        var cfg = @"C:\Users\novikov\AppData\Roaming\1C\1CEStart\1CEStart.cfg";
+        Assert.True(fs.FileExists(cfg));
+        Assert.Contains("CommonInfoBases=", fs.ReadText(cfg));
+        Assert.Contains("1CBaseManager.v8i", fs.ReadText(cfg));
     }
 
     [Fact]

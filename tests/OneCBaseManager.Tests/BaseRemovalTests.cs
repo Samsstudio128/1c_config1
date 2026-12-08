@@ -369,7 +369,17 @@ public class AuditRegressionTests
         {
             Bases = new List<InfoBaseEntry>
             {
-                new() { Name = "Бухгалтерия", Mode = ConnectionMode.Server, Server = "srv-1c", ServerBaseName = "buh" },
+                // Персональная база: именно она пишется в личные ibases.v8i,
+                // поэтому сбой записи воспроизводится на конкретном профиле.
+                new()
+                {
+                    Name = "Бухгалтерия",
+                    Mode = ConnectionMode.Server,
+                    Server = "srv-1c",
+                    ServerBaseName = "buh",
+                    Audience = BaseAudience.SelectedUsers,
+                    Users = new List<string> { "user1", "user2" },
+                },
             },
             UpdateUserProfiles = true,
             ManageCommonFile = true,
