@@ -113,7 +113,12 @@ public class RollbackTests
         var rollback = new RollbackService(fs).Rollback(report);
 
         Assert.True(rollback.Success, string.Join("\n", rollback.Errors));
-        Assert.Equal(original, fs.ReadText(path));
+
+        // Сравниваем нормализованно: .v8i пишется с CRLF, и откат сохраняет
+        // формат файла, а не исходные переводы строк.
+        Assert.Equal(
+            TextFileFormat.NormalizeNewLines(original),
+            TextFileFormat.NormalizeNewLines(fs.ReadText(path)));
     }
 
     [Fact]

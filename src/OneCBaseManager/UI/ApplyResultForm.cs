@@ -169,7 +169,7 @@ internal sealed class ApplyResultForm : Form
         diffView.ReadOnly = true;
         diffView.BorderStyle = BorderStyle.None;
         diffView.Font = new Font("Consolas", 9.5f);
-        diffView.BackColor = Color.White;
+        diffView.BackColor = Theme.DiffBack;
         diffView.ForeColor = Theme.TextPrimary;
         diffView.WordWrap = false;
         diffView.HideSelection = true;
@@ -223,7 +223,7 @@ internal sealed class ApplyResultForm : Form
                     appendLine(line.ToString(), Theme.Success, bold: false, background: Theme.SuccessLight);
                     break;
                 case DiffKind.Removed:
-                    appendLine(line.ToString(), Theme.Error, bold: false, background: Color.FromArgb(253, 235, 236));
+                    appendLine(line.ToString(), Theme.Error, bold: false, background: Theme.ErrorLight);
                     break;
                 case DiffKind.Skipped:
                     appendLine("…", Theme.TextSecondary, bold: false);
@@ -240,7 +240,7 @@ internal sealed class ApplyResultForm : Form
         diffView.SelectionStart = diffView.TextLength;
         diffView.SelectionLength = 0;
         diffView.SelectionColor = color;
-        diffView.SelectionBackColor = background ?? Color.White;
+        diffView.SelectionBackColor = background ?? Theme.DiffBack;
         diffView.SelectionFont = new Font(diffView.Font, bold ? FontStyle.Bold : FontStyle.Regular);
         diffView.AppendText(text + Environment.NewLine);
     }

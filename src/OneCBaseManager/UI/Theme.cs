@@ -27,6 +27,12 @@ internal static class Theme
     public static readonly Color Warning = Color.FromArgb(190, 110, 0);
     public static readonly Color Error = Color.FromArgb(176, 32, 40);
     public static readonly Color InfoBlue = Color.FromArgb(21, 101, 192);
+    /// <summary>Фон области диффа (как у листа бумаги, светлее карточки).</summary>
+    public static readonly Color DiffBack = Color.White;
+
+    /// <summary>Подсветка удалённой строки в диффе: бледно-красный, текст остаётся читаемым.</summary>
+    public static readonly Color ErrorLight = Color.FromArgb(253, 235, 236);
+
     public static readonly Color LogBack = Color.FromArgb(38, 33, 32);
     public static readonly Color LogText = Color.FromArgb(238, 234, 230);
 

@@ -174,13 +174,16 @@ internal sealed class MainForm : Form
 
         // WrapContents переносит кнопки только при ОГРАНИЧЕННОЙ ширине, поэтому ширину
         // задаёт bottom.Resize, а высоту считает AutoSize.
+        // Высота — только AutoSize: при WrapContents количество строк меняется
+        // (добавилась «Отменить применение»), и фиксированные 44 px обрезали
+        // второй ряд, из-за чего кнопки налезали друг на друга на узких окнах.
         var actions = new FlowLayoutPanel
         {
-            AutoSize = false,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
             FlowDirection = FlowDirection.LeftToRight,
             Margin = new Padding(0),
-            Height = 44,
         };
         actionsPanel = actions;
         actions.Width = 1100;
