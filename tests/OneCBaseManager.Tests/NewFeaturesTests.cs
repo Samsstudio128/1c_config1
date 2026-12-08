@@ -422,7 +422,9 @@ public class AuditV161Tests
         // Запись атомарная, но версии до неё могли оставить «ibases.v8i.new».
         // Мусор рядом с настоящим списком путает администратора.
         var env = FakeEnvironment.CreateStandard(out var fs);
-        var path = @"C:\ProgramData\1C\1c-lists\ibases.v8i";
+        // Путь берём у конфигурации: имя общего файла настраиваемое, и зашитое
+        // в тест «ibases.v8i» проверяло бы совсем другой файл.
+        var path = new AppConfig().GetCommonListPath(env);
 
         var entry = new InfoBaseEntry
         {
