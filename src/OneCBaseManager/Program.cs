@@ -239,6 +239,14 @@ internal static class Program
         }
     }
 
+    private const int Utf8CodePage = 65001;
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetConsoleOutputCP(uint codePage);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetConsoleCP(uint codePage);
+
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     private static extern bool AttachConsole(int processId);
 
@@ -256,11 +264,27 @@ internal static class Program
             if (!AttachConsole(AttachParentProcess))
             {
                 // Консоли нет — вывод уйдёт в никуда, это нормально для фонового запуска.
+                return;
             }
         }
         catch
         {
             // не критично
+            return;
+        }
+
+        // Мы пишем в StdOut UTF-8. Консоль по умолчанию живёт в кодовой странице 866,
+        // и русский текст из --check/--version выглядел кракозябрами. Переключаем
+        // и вывод, и ввод на UTF-8 (65001); старая копия программы в той же консоли
+        // этого не делала — потому и был виден мусор.
+        try
+        {
+            SetConsoleOutputCP(Utf8CodePage);
+            SetConsoleCP(Utf8CodePage);
+        }
+        catch
+        {
+            // не критично: текст останется в прежней кодировке
         }
     }
 

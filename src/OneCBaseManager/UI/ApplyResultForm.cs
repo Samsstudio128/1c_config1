@@ -294,9 +294,15 @@ internal sealed class ApplyResultForm : Form
     /// </summary>
     private void performRollback()
     {
+        var restorable = RollbackService.RollbackableCount(report);
+        var whole = restorable == report.Changes.Count;
         var answer = MessageBox.Show(this,
             "Вернуть файлы 1С в состояние ДО этого применения?\n\n"
             + $"Будет затронуто файлов: {report.Changes.Count}.\n"
+            + (whole
+                ? string.Empty
+                : $"Из них вернуть можно {restorable}: у остальных нет снимка состояния «до» "
+                  + "(применение выполнено старой версией программы).\n")
             + "Пользователи увидят прежний список баз. Действие можно выполнить повторно, "
             + "применив настройки заново.",
             "Отмена применения", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,

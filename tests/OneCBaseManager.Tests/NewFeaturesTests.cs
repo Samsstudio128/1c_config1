@@ -337,3 +337,117 @@ public class BulkAudienceTests
         Assert.False(fs.FileExists(adminList) && fs.ReadText(adminList).Contains("Зарплата"));
     }
 }
+
+/// <summary>
+/// Аудит v1.6.1: дифф, откат и запись файлов на краевых случаях.
+/// </summary>
+public class AuditV161Tests
+{
+    [Fact]
+    public void Diff_ShowsSkippedMarkerWhenUnchangedFileIsTruncated()
+    {
+        // Файл без изменений: окно показывает начало. Без «…» выглядело бы,
+        // будто в файле всего три строки, — администратор искал бы пропажу.
+        var text = "1\n2\n3\n4\n5\n";
+        var diff = TextDiff.Compute(text, text);
+
+        Assert.Contains(diff, d => d.Kind == DiffKind.Skipped);
+        Assert.Equal(4, diff.Count);
+    }
+
+    [Fact]
+    public void HasChanges_IgnoresNewLineStyleOnly()
+    {
+        // V8i пишет CRLF, а исходник мог прийти с LF: это не изменение,
+        // и окно не должно обещать «+0 / −0».
+        Assert.False(TextDiff.HasChanges("a\nb\n", "a\r\nb\r\n"));
+        Assert.False(TextDiff.HasChanges("[A]\n", "[A]\r\n"));
+        Assert.True(TextDiff.HasChanges("a\nb\n", "a\nc\n"));
+        Assert.True(TextDiff.HasChanges(null, "[A]\n"));
+    }
+
+    [Fact]
+    public void HasChanges_EmptyAndNullAreSame()
+    {
+        Assert.False(TextDiff.HasChanges(null, string.Empty));
+        Assert.False(TextDiff.HasChanges(string.Empty, string.Empty));
+    }
+
+    [Fact]
+    public void RollbackableCount_IgnoresChangesWithoutSnapshot()
+    {
+        var report = new ApplyReport();
+        report.Changes.Add(new FileChange
+        {
+            Path = @"C:\Data\1c-lists\ibases.v8i",
+            Role = ConfigFileRole.CommonList,
+            Change = "общий список баз",
+            Before = "[A]\n",
+            After = "[B]\n",
+            ExistedBefore = true,
+        });
+        report.Changes.Add(new FileChange
+        {
+            Path = @"C:\ProgramData\1C\1CEStart\1CEStart.cfg",
+            Role = ConfigFileRole.Machine1CEStartCfg,
+            Change = "подключён общий список баз",
+            Before = null,
+            After = "CommonInfoBases=x\n",
+            ExistedBefore = true,
+        });
+        report.Changes.Add(new FileChange
+        {
+            Path = @"C:\Users\user\AppData\Roaming\1C\1CEStart\ibases.v8i",
+            Role = ConfigFileRole.UserIBases,
+            Change = "личный список баз",
+            Before = string.Empty,
+            After = "[A]\n",
+            ExistedBefore = false,
+        });
+
+        // Второй файл пришёл от старой версии: снимка «до» нет, вернуть нечего.
+        Assert.Equal(2, RollbackService.RollbackableCount(report));
+    }
+
+    [Fact]
+    public void RollbackableCount_EmptyReportIsZero()
+    {
+        Assert.Equal(0, RollbackService.RollbackableCount(null));
+        Assert.Equal(0, RollbackService.RollbackableCount(new ApplyReport()));
+    }
+
+    [Fact]
+    public void Apply_RemovesLeftoverStagedFileNearList()
+    {
+        // Запись атомарная, но версии до неё могли оставить «ibases.v8i.new».
+        // Мусор рядом с настоящим списком путает администратора.
+        var env = FakeEnvironment.CreateStandard(out var fs);
+        // Путь берём у конфигурации: имя общего файла настраиваемое, и зашитое
+        // в тест «ibases.v8i» проверяло бы совсем другой файл.
+        var path = new AppConfig().GetCommonListPath(env);
+
+        var entry = new InfoBaseEntry
+        {
+            Name = "Бухгалтерия",
+            Mode = ConnectionMode.Server,
+            Server = "srv",
+            ServerBaseName = "buh",
+            Audience = BaseAudience.AllUsers,
+        };
+        var config = new AppConfig
+        {
+            Bases = new List<InfoBaseEntry> { entry },
+            ManageCommonFile = true,
+            CreateBackups = true,
+        };
+
+        // Файл уже есть (иначе бэкапа не будет) плюс осиротевший «.new».
+        fs.WriteText(path, "[Старая]\nConnect=1;\n");
+        fs.WriteText(path + ".new", "обрезанный");
+
+        new ConfigApplyService(fs, env).Apply(config);
+
+        Assert.True(fs.FileExists(path));
+        Assert.False(fs.FileExists(path + ".new"));
+    }
+}

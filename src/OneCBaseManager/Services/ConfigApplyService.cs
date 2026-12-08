@@ -567,8 +567,31 @@ public sealed class ConfigApplyService
     }
 
     /// <summary>Создаёт резервную копию файла рядом с ним. Возвращает путь к копии.</summary>
+    /// <summary>
+    /// Убирает «file.new» — временный файл атомарной записи, оставшийся после сбоя
+    /// (питание, диск). Настоящий файл при этом на месте; мусор рядом с ibases.v8i
+    /// лишь путает администратора. Чистим независимо от настройки резервных копий.
+    /// </summary>
+    private static void removeLeftoverStagedFile(IFileSystem fileSystem, string path)
+    {
+        try
+        {
+            var staged = path + ".new";
+            if (fileSystem.FileExists(staged))
+            {
+                fileSystem.DeleteFile(staged);
+            }
+        }
+        catch
+        {
+            // Занят — не мешает работать, удалим при следующем применении.
+        }
+    }
+
     private string? createBackup(string path, ApplyReport report)
     {
+        removeLeftoverStagedFile(fileSystem, path);
+
         // Настройка «Создавать резервные копии» раньше сохранялась, но нигде не
         // проверялась: копии делались всегда. Теперь выключение действительно
         // отключает их — это важно для машин, где .bak забивают диск.
