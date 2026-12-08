@@ -1,3 +1,5 @@
+using OneCBaseManager.Config;
+
 namespace OneCBaseManager.Services;
 
 /// <summary>Строка различий: тип и текст.</summary>

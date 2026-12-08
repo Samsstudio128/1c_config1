@@ -63,7 +63,7 @@ public sealed class RollbackService
 
         // Обратный порядок: если один и тот же файл менялся дважды, побеждает
         // самое раннее состояние «до», а не промежуточное.
-        foreach (var change in report.Changes.Reverse())
+        foreach (var change in Enumerable.Reverse(report.Changes))
         {
             try
             {
