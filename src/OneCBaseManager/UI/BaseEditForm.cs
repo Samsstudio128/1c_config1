@@ -135,7 +135,7 @@ internal sealed class BaseEditForm : Form
         serverBaseBox.Dock = DockStyle.Fill;
         serverBox.TextChanged += (_, _) => updateState();
         serverBaseBox.TextChanged += (_, _) => updateState();
-        serverLayout.Controls.Add(labeledField("Сервер 1С * (имя или IP)", serverBox), 0, 0);
+        serverLayout.Controls.Add(labeledField("Сервер 1С * (имя или IP, при нестандартном порте — srv-1c:1541)", serverBox), 0, 0);
         serverLayout.Controls.Add(labeledField("Имя базы на сервере * (Ref)", serverBaseBox), 1, 0);
         serverPanel.Controls.Add(serverLayout);
         var hint = new Label

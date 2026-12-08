@@ -89,6 +89,12 @@ public sealed class ConfigApplyService
     public ApplyReport Preview(AppConfig config) => Apply(config, dryRun: true);
 
     /// <summary>
+    /// Создавать ли .bak перед изменением файлов. Устанавливается из конфигурации
+    /// при каждом применении; по умолчанию включено.
+    /// </summary>
+    private bool createBackups = true;
+
+    /// <summary>
     /// Разрешить применение ПУСТОГО списка баз, когда общий список уже существует.
     /// Пустой список стирает общий файл и отключает CommonInfoBases у всех пользователей —
     /// это массовое отключение 1С на компьютере/сервере. Требуем явного подтверждения.
@@ -100,6 +106,7 @@ public sealed class ConfigApplyService
     {
         var report = new ApplyReport();
         config.Normalize();
+        createBackups = config.CreateBackups;
 
         // Защита от массового отключения: пустой список баз затрёт общий файл и уберёт
         // CommonInfoBases у всех пользователей. Такое может случиться при повреждённом
@@ -521,6 +528,14 @@ public sealed class ConfigApplyService
     /// <summary>Создаёт резервную копию файла рядом с ним. Возвращает путь к копии.</summary>
     private string? createBackup(string path, ApplyReport report)
     {
+        // Настройка «Создавать резервные копии» раньше сохранялась, но нигде не
+        // проверялась: копии делались всегда. Теперь выключение действительно
+        // отключает их — это важно для машин, где .bak забивают диск.
+        if (!createBackups)
+        {
+            return null;
+        }
+
         try
         {
             if (!fileSystem.FileExists(path))

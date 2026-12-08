@@ -24,6 +24,7 @@ public sealed class V8iDocument
     // Значение может быть пустым (Srvr="";) — такие записи должны дойти до валидации и быть отклонены,
     // а не превращаться в «прочий тип».
     private static readonly Regex SrvrPattern = new("Srvr\\s*=\\s*\"?(?<v>[^\";]*)\"?", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex PortPattern = new(@"Port\s*=\s*""(?<v>[^""]*)""", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RefPattern = new("Ref\\s*=\\s*\"?(?<v>[^\";]*)\"?", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex FilePattern = new("File\\s*=\\s*\"?(?<v>[^\";]*)\"?", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex IdPattern = new("^(?<v>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$", RegexOptions.Compiled);
@@ -491,8 +492,33 @@ public sealed class V8iDocument
         return section is not null && Sections.Remove(section);
     }
 
-    public static string NormalizeConnect(string? connect) =>
-        (connect ?? string.Empty).Replace(" ", string.Empty, StringComparison.Ordinal).TrimEnd(';').ToLowerInvariant();
+    /// <summary>
+    /// Приводит строку подключения к сравнимому виду.
+    ///
+    /// Помимо регистра и пробелов убирается явный порт кластера по умолчанию:
+    /// «Srvr="srv";Port="1540";Ref="buh";» и «Srvr="srv";Ref="buh";» — это ОДНА база.
+    /// Без этого дедупликация не видела повтор и в окне 1С появлялись две строки.
+    /// </summary>
+    public static string NormalizeConnect(string? connect)
+    {
+        var value = (connect ?? string.Empty)
+            .Replace(" ", string.Empty, StringComparison.Ordinal)
+            .TrimEnd(';')
+            .ToLowerInvariant();
+
+        if (value.Length == 0)
+        {
+            return value;
+        }
+
+        // Порт по умолчанию можно не писать — убираем, чтобы сравнение не зависело от формы записи.
+        value = Regex.Replace(value, @"port\s*=\s*""?1540""?\s*;?", string.Empty, RegexOptions.IgnoreCase);
+
+        // Пустые значения не должны мешать: Srvr="" и отсутствие Srvr — одно и то же.
+        value = Regex.Replace(value, @"(srvr|ref|file|port)\s*=\s*""""\s*;?", string.Empty, RegexOptions.IgnoreCase);
+
+        return value.TrimEnd(';');
+    }
 
     internal static bool TryParseGuid(string? value, out Guid guid)
     {
@@ -525,6 +551,21 @@ public sealed class V8iDocument
         {
             server = srvMatch.Success ? srvMatch.Groups["v"].Value.Trim() : string.Empty;
             serverBase = refMatch.Success ? refMatch.Groups["v"].Value.Trim() : string.Empty;
+
+            // Порт кластера хранится отдельным ключом Port="1541". Без него база
+            // с нестандартным портом импортировалась бы с портом по умолчанию и
+            // не подключалась. Складываем обратно в «сервер:порт» — так его
+            // показывает и карточка базы.
+            var portMatch = PortPattern.Match(connect);
+            if (portMatch.Success && server.Length > 0)
+            {
+                var port = portMatch.Groups["v"].Value.Trim();
+                if (port.Length > 0 && !server.Contains(':'))
+                {
+                    server = $"{server}:{port}";
+                }
+            }
+
             return ConnectionMode.Server;
         }
 
