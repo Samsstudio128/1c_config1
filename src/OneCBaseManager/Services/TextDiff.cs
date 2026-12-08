@@ -88,9 +88,16 @@ public static class TextDiff
         return Collapse(raw, contextLines);
     }
 
-    /// <summary>Строки, которые реально изменились (для краткого перечисления).</summary>
+    /// <summary>
+    /// Есть ли содержательные изменения. Сравнение идёт с нормализацией переводов
+    /// строк — так же, как в <see cref="Compute"/>: иначе «a\nb» и «a\r\nb» давали
+    /// бы «изменения есть» при пустом диффе и заголовке «+0 / −0».
+    /// </summary>
     public static bool HasChanges(string? before, string? after) =>
-        !string.Equals(before ?? string.Empty, after ?? string.Empty, StringComparison.Ordinal);
+        !string.Equals(Normalize(before), Normalize(after), StringComparison.Ordinal);
+
+    /// <summary>Текст в том же виде, в каком его сравнивает дифф (без хвостового перевода).</summary>
+    private static string Normalize(string? text) => string.Join("\n", Split(text));
 
     private static string[] Split(string? text) =>
         string.IsNullOrEmpty(text)
@@ -156,10 +163,17 @@ public static class TextDiff
             }
         }
 
-        // Изменений нет — показываем первые строки, чтобы окно не было пустым.
+        // Изменений нет — показываем начало файла, чтобы окно не пустовало.
+        // Если строк больше трёх, добавляем «…»: иначе выглядит так, будто файл
+        // состоит из трёх строк, и непонятно, что остальное не показано.
         if (raw.All(line => line.Kind == DiffKind.Same))
         {
-            return raw.Count == 0 ? raw : raw.Take(Math.Min(3, raw.Count)).ToList();
+            if (raw.Count <= 3)
+            {
+                return raw;
+            }
+
+            return raw.Take(3).Append(new DiffLine(DiffKind.Skipped, string.Empty)).ToList();
         }
 
         var result = new List<DiffLine>(raw.Count);

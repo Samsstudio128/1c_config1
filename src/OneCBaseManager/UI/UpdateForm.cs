@@ -25,6 +25,9 @@ internal sealed class UpdateForm : Form
     private CancellationTokenSource? cancellation;
     private bool busy;
 
+    /// <summary>ShowDialog уже вернул управление (окно закрыто программно).</summary>
+    private bool dialogShown;
+
     public UpdateForm(UpdateInfo info, string currentVersion, UpdateDownloader? downloader = null)
     {
         this.info = info;
@@ -117,6 +120,9 @@ internal sealed class UpdateForm : Form
 
         AcceptButton = installButton;
         CancelButton = laterButton;
+        // Только отменяем: уничтожать источник здесь нельзя — загрузка ещё
+        // пользуется его токеном. Освобождает его сам install() в finally,
+        // когда загрузка действительно закончилась.
         FormClosing += (_, _) => cancellation?.Cancel();
     }
 
@@ -129,7 +135,8 @@ internal sealed class UpdateForm : Form
         }
 
         busy = true;
-        cancellation = new CancellationTokenSource();
+        var source = new CancellationTokenSource();
+        cancellation = source;
         installButton.Enabled = false;
         laterButton.Text = "Отмена";
 
@@ -137,14 +144,31 @@ internal sealed class UpdateForm : Form
         {
             statusLabel.Text = "Скачивание…";
             progress.Visible = true;
-            var reporter = new Progress<double>(value => progress.Value = (int)(value * 100));
+            // Progress<T> вызывает обработчик через SynchronizationContext, то есть
+            // ПОСЛЕ текущего метода. Если окно уже закрыто, контрол уничтожен —
+            // присваивание в value бросает ObjectDisposedException в чужом контексте.
+            var reporter = new Progress<double>(value =>
+            {
+                if (!IsDisposed)
+                {
+                    progress.Value = (int)(value * 100);
+                }
+            });
 
             downloaded = await downloader.DownloadAsync(
                 info,
                 is64Bit,
                 AppContext.BaseDirectory,
                 reporter,
-                cancellation.Token);
+                source.Token);
+
+            // Окно закрыли во время загрузки (крестик, Esc, Alt+F4): продолжение
+            // install() работать с контролами уже не может. Файл докачан — сообщим
+            // об этом только в журнал через владельца, окно не трогаем.
+            if (IsDisposed || dialogShown)
+            {
+                return;
+            }
 
             progress.Value = 100;
             statusLabel.Text = downloaded.Trusted
@@ -152,14 +176,29 @@ internal sealed class UpdateForm : Form
                 : "Файл скачан. SHA256 не удалось сверить — установка без проверки. Перезапуск…";
 
             await Task.Delay(700);
+            if (IsDisposed || dialogShown)
+            {
+                return;
+            }
+
             restartWithNewFile(downloaded.ExePath);
         }
         catch (OperationCanceledException)
         {
-            resetAfterCancel();
+            if (!IsDisposed)
+            {
+                resetAfterCancel();
+            }
         }
         catch (Exception ex)
         {
+            if (IsDisposed || dialogShown)
+            {
+                // Окно уже закрыто: показывать модальное сообщение поверх главного
+                // окна без повода нельзя — пользователь сам закрыл обновление.
+                return;
+            }
+
             statusLabel.ForeColor = Theme.Error;
             statusLabel.Text = "Не удалось скачать: " + ex.Message;
             MessageBox.Show(this,
@@ -171,6 +210,18 @@ internal sealed class UpdateForm : Form
             installButton.Text = "Повторить";
             laterButton.Text = "Позже";
         }
+        finally
+        {
+            // Загрузка закончилась (успехом, отменой или ошибкой) — источник больше
+            // не нужен никому. Уничтожаем именно свой: при «Повторить» поле уже
+            // указывает на новый.
+            if (ReferenceEquals(cancellation, source))
+            {
+                cancellation = null;
+            }
+
+            source.Dispose();
+        }
     }
 
     /// <summary>«Позже» закрывает окно; во время загрузки та же кнопка отменяет её.</summary>
@@ -179,6 +230,15 @@ internal sealed class UpdateForm : Form
         if (busy)
         {
             cancellation?.Cancel();
+            return;
+        }
+
+        if (dialogShown)
+        {
+            // Во время загрузки DialogResult уже выставлен, поэтому ShowDialog вернул
+            // управление, а пользователь продолжал видеть окно. Второй Close() пытается
+            // закрыть уже закрытую форму — WinForms бросает исключение из обработчика
+            // кнопки, и программа падает с необработанной ошибкой.
             return;
         }
 
@@ -218,8 +278,6 @@ internal sealed class UpdateForm : Form
                 "Запустите программу от имени администратора и повторите обновление — " +
                 "или замените файл вручную.",
                 "Обновление", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            cancellation?.Dispose();
-            cancellation = null;
             busy = false;
             installButton.Enabled = true;
             installButton.Text = "Повторить";
@@ -255,6 +313,7 @@ internal sealed class UpdateForm : Form
         // Закрываемся без вопросов: служебный процесс ждёт освобождения файла.
         // Главное окно закроет вызывающий код (MainForm.showUpdate) — здесь только DialogResult.OK,
         // иначе окно закрывалось бы дважды и ShowDialog вернул бы Cancel.
+        dialogShown = true;
         DialogResult = DialogResult.OK;
         Close();
     }

@@ -974,9 +974,15 @@ internal sealed class MainForm : Form
             return;
         }
 
+        var restorable = RollbackService.RollbackableCount(report);
+        var whole = restorable == report.Changes.Count;
         var answer = MessageBox.Show(this,
             "Вернуть файлы 1С в состояние ДО последнего применения?\n\n"
             + $"Затронуто файлов: {report.Changes.Count}.\n"
+            + (whole
+                ? string.Empty
+                : $"Из них вернуть можно {restorable}: у остальных нет снимка состояния «до» "
+                  + "(применение выполнено старой версией программы).\n")
             + "Если после этого менялись настройки, примените их заново.",
             "Отменить последнее применение", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
             MessageBoxDefaultButton.Button2);

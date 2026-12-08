@@ -40,6 +40,11 @@ public sealed class RealFileSystem : IFileSystem
 
     public byte[] ReadAllBytes(string path) => File.ReadAllBytes(path);
 
+    /// <summary>
+    /// Запись через временный файл: обрыв питания или сбой диска посреди
+    /// File.WriteAllBytes оставили бы обрезанный .v8i — и 1С потеряла бы ВСЕ базы
+    /// пользователя. Пишем рядом во «*.new», затем подменяем одним переименованием.
+    /// </summary>
     public void WriteAllBytes(string path, byte[] bytes)
     {
         var dir = Path.GetDirectoryName(path);
@@ -48,7 +53,43 @@ public sealed class RealFileSystem : IFileSystem
             Directory.CreateDirectory(dir);
         }
 
-        File.WriteAllBytes(path, bytes);
+        var staged = path + ".new";
+        const FileAttributes keep = FileAttributes.Normal;
+
+        try
+        {
+            File.WriteAllBytes(staged, bytes);
+
+            // File.Move с перезаписью атомарен в пределах тома: читатель видит либо
+            // старый файл целиком, либо новый. Атрибуты (только чтение) сохраняем:
+            // иначе подмена молча снимала бы защиту с файла.
+            if (File.Exists(path))
+            {
+                var attributes = File.GetAttributes(path) & ~FileAttributes.ReparsePoint;
+                File.Move(staged, path, overwrite: true);
+                File.SetAttributes(path, attributes == 0 ? keep : attributes);
+            }
+            else
+            {
+                File.Move(staged, path);
+            }
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(staged))
+                {
+                    File.Delete(staged);
+                }
+            }
+            catch
+            {
+                // Останется «*.new» рядом — не мешает чтению и перезапишется позже.
+            }
+
+            throw;
+        }
     }
 
     public void CreateDirectory(string path) => Directory.CreateDirectory(path);
