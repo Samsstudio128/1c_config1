@@ -29,8 +29,22 @@ public sealed class FileChange
     /// <summary>Краткое описание изменения (добавлено/обновлено/удалено...).</summary>
     public required string Change { get; init; }
 
-    /// <summary>Изменение содержимого (для предпросмотра).</summary>
-    public required string Diff { get; init; }
+    /// <summary>Построчные различия (для предпросмотра).</summary>
+    public IReadOnlyList<DiffLine> DiffLines { get; init; } = Array.Empty<DiffLine>();
+
+    /// <summary>Текст диффа для журнала и копирования в буфер.</summary>
+    public string Diff => DiffLines.Count == 0
+        ? "без изменений"
+        : string.Join(Environment.NewLine, DiffLines.Select(line => line.ToString()));
+
+    /// <summary>Содержимое файла ДО изменения. Нужно для отката и честного диффа.</summary>
+    public string? Before { get; init; }
+
+    /// <summary>Содержимое файла ПОСЛЕ изменения.</summary>
+    public string? After { get; init; }
+
+    /// <summary>Файл существовал до применения (иначе откат = удалить файл).</summary>
+    public bool ExistedBefore { get; init; } = true;
 
     public string? BackupPath { get; init; }
 
@@ -297,7 +311,10 @@ public sealed class ConfigApplyService
             Path = path,
             Role = ConfigFileRole.CommonList,
             Change = "общий список баз: " + result.Summary(),
-            Diff = buildDiff(before, after),
+            DiffLines = TextDiff.Compute(before, after),
+            Before = before,
+            After = after,
+            ExistedBefore = exists,
             BackupPath = backup,
         });
     }
@@ -338,7 +355,10 @@ public sealed class ConfigApplyService
             Path = cfgPath,
             Role = ConfigFileRole.Machine1CEStartCfg,
             Change = $"подключён общий список баз (CommonInfoBases={commonListPath})",
-            Diff = buildDiff(before, after),
+            DiffLines = TextDiff.Compute(before, after),
+            Before = before,
+            After = after,
+            ExistedBefore = fileSystem.FileExists(cfgPath),
             BackupPath = backup,
         });
     }
@@ -366,6 +386,7 @@ public sealed class ConfigApplyService
         }
 
         var before = doc.Serialize();
+        var existedBefore = fileSystem.FileExists(v8iPath);
         var profileName = PathUtil.GetFileName(profile);
 
         // Базы, которые должен видеть ИМЕННО этот пользователь:
@@ -464,7 +485,10 @@ public sealed class ConfigApplyService
                 Path = v8iPath,
                 Role = ConfigFileRole.UserIBases,
                 Change = $"личный список баз: {merge.Summary()}",
-                Diff = buildDiff(before, after),
+                DiffLines = TextDiff.Compute(before, after),
+                Before = before,
+                After = after,
+                ExistedBefore = existedBefore,
                 BackupPath = backup,
             });
         }
@@ -486,6 +510,7 @@ public sealed class ConfigApplyService
 
         var userCfg = OneCStartConfigFile.Load(fileSystem, userCfgPath);
         var cfgBefore = userCfg.Serialize();
+        var existedBeforeCfg = fileSystem.FileExists(userCfgPath);
         var commonListPath = CommonListPath(config);
 
         // Ссылку на общий список прописываем только тем, кому положены общие базы:
@@ -517,7 +542,10 @@ public sealed class ConfigApplyService
                 Path = userCfgPath,
                 Role = ConfigFileRole.User1CEStartCfg,
                 Change = "личный 1CEStart.cfg: прописан общий список баз",
-                Diff = buildDiff(cfgBefore, cfgAfter),
+                DiffLines = TextDiff.Compute(cfgBefore, cfgAfter),
+                Before = cfgBefore,
+                After = cfgAfter,
+                ExistedBefore = existedBeforeCfg,
                 BackupPath = backup,
             });
         }
@@ -593,31 +621,6 @@ public sealed class ConfigApplyService
         {
             // Чистка старых копий не критична.
         }
-    }
-
-    private static string buildDiff(string before, string after)
-    {
-        var beforeLines = TextFileFormat.NormalizeNewLines(before).Split('\n');
-        var afterLines = TextFileFormat.NormalizeNewLines(after).Split('\n');
-        var diff = new List<string>();
-
-        foreach (var line in beforeLines)
-        {
-            if (line.Trim().Length > 0 && !afterLines.Contains(line, StringComparer.Ordinal))
-            {
-                diff.Add("- " + line);
-            }
-        }
-
-        foreach (var line in afterLines)
-        {
-            if (line.Trim().Length > 0 && !beforeLines.Contains(line, StringComparer.Ordinal))
-            {
-                diff.Add("+ " + line);
-            }
-        }
-
-        return diff.Count == 0 ? "без изменений" : string.Join(Environment.NewLine, diff);
     }
 
     private static TextEncodingKind parseEncoding(string? value) => value?.Trim().ToLowerInvariant() switch
