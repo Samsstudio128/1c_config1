@@ -46,6 +46,14 @@ public sealed class FileChange
     /// <summary>Файл существовал до применения (иначе откат = удалить файл).</summary>
     public bool ExistedBefore { get; init; } = true;
 
+    /// <summary>
+    /// Кодировка файла до применения. Нужна откату: если файл к этому моменту
+    /// удалён, угадать её по содержимому нельзя, а 1CEStart.cfg в UTF-8
+    /// 1С не прочитает. <see cref="TextEncodingKind.Utf8Bom"/> — по умолчанию
+    /// для новых файлов списков.
+    /// </summary>
+    public TextEncodingKind Encoding { get; init; } = TextEncodingKind.Utf8Bom;
+
     public string? BackupPath { get; init; }
 
     public override string ToString() => $"{Path} — {Change}";
@@ -315,6 +323,7 @@ public sealed class ConfigApplyService
             Before = before,
             After = after,
             ExistedBefore = exists,
+            Encoding = doc.Encoding,
             BackupPath = backup,
         });
     }
@@ -324,6 +333,7 @@ public sealed class ConfigApplyService
         var cfgPath = PathUtil.Combine(environment.ProgramData1CStartDirectory, "1CEStart.cfg");
         var commonListPath = CommonListPath(config);
         var cfg = OneCStartConfigFile.Load(fileSystem, cfgPath);
+        var existedBeforeCfg = fileSystem.FileExists(cfgPath);
         var before = cfg.Serialize();
 
         // Удаляем устаревшие ссылки на наши файлы (например, при смене имени файла списка).
@@ -358,7 +368,8 @@ public sealed class ConfigApplyService
             DiffLines = TextDiff.Compute(before, after),
             Before = before,
             After = after,
-            ExistedBefore = fileSystem.FileExists(cfgPath),
+            ExistedBefore = existedBeforeCfg,
+            Encoding = cfg.Encoding,
             BackupPath = backup,
         });
     }
@@ -489,6 +500,7 @@ public sealed class ConfigApplyService
                 Before = before,
                 After = after,
                 ExistedBefore = existedBefore,
+                Encoding = doc.Encoding,
                 BackupPath = backup,
             });
         }
@@ -546,6 +558,7 @@ public sealed class ConfigApplyService
                 Before = cfgBefore,
                 After = cfgAfter,
                 ExistedBefore = existedBeforeCfg,
+                Encoding = userCfg.Encoding,
                 BackupPath = backup,
             });
         }

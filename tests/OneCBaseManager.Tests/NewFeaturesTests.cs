@@ -200,6 +200,81 @@ public class RollbackTests
 
         Assert.True(RollbackService.CanRollback(report));
     }
+
+    // ── Аудит отката: кодировка, чужие данные, ручные правки ──────────────────
+    [Fact]
+    public void Rollback_RestoresUtf16CfgInSameEncoding()
+    {
+        var env = FakeEnvironment.CreateStandard(out var fs);
+        var config = ConfigWith(ServerBase());
+        var cfgPath = PathUtil.Combine(env.ProgramData1CStartDirectory, "1CEStart.cfg");
+
+        // Файл существовал в UTF-16LE (как его пишет 1С) и был перезаписан применением.
+        fs.WriteAllBytes(cfgPath, TextFileFormat.Encode("CommonInfoBases=\r\n", TextEncodingKind.Utf16Le));
+        var report = new ConfigApplyService(fs, env).Apply(config);
+        Assert.True(fs.FileExists(cfgPath));
+
+        // Пользователь удалил файл, затем нажал «Отменить применение».
+        fs.DeleteFile(cfgPath);
+        new RollbackService(fs).Rollback(report);
+
+        Assert.True(fs.FileExists(cfgPath));
+
+        // Главное: кодировка та же, что была до применения (UTF-16LE, а не UTF-8).
+        var bytes = fs.ReadAllBytes(cfgPath);
+        Assert.True(bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE,
+            "1CEStart.cfg должен восстанавливаться в UTF-16LE, иначе 1С его не прочитает");
+    }
+
+    [Fact]
+    public void Rollback_KeepsFileThatWasEditedAfterApply()
+    {
+        var env = FakeEnvironment.CreateStandard(out var fs);
+        var config = ConfigWith(
+            new InfoBaseEntry
+            {
+                Name = "Зарплата",
+                Mode = ConnectionMode.Server,
+                Server = "srv-1c",
+                ServerBaseName = "zp",
+                Audience = BaseAudience.SelectedUsers,
+                Users = new List<string> { "user" },
+            });
+
+        var report = new ConfigApplyService(fs, env).Apply(config);
+        var service = new ConfigApplyService(fs, env);
+        var userList = service.GetUserIBasesPath(PathUtil.Combine(env.UsersRoot, "user"));
+        Assert.True(fs.FileExists(userList));
+
+        // После применения пользователь дописал свою базу — откат не должен её стереть.
+        fs.WriteText(userList, fs.ReadText(userList) + "\n[Моя база]\nConnect=File=\"C:\\mine\";\n");
+
+        var rollback = new RollbackService(fs).Rollback(report);
+
+        Assert.True(fs.FileExists(userList), "файл с ручными правками удалять нельзя");
+        Assert.Contains("[Моя база]", fs.ReadText(userList));
+        Assert.Contains(rollback.Skipped, s => s.Contains("изменён после применения"));
+    }
+
+    [Fact]
+    public void Rollback_MakesBackupBeforeOverwrite()
+    {
+        var env = FakeEnvironment.CreateStandard(out var fs);
+        var config = ConfigWith(ServerBase());
+        var path = config.GetCommonListPath(env);
+        fs.EnsureDirectory(Path.GetDirectoryName(path)!);
+        fs.WriteText(path, "[Старая]\nConnect=Srvr=\"old\";Ref=\"old\";\n");
+
+        var report = new ConfigApplyService(fs, env).Apply(config);
+
+        // Правка после применения: откат её перезапишет, но обязан оставить копию.
+        fs.WriteText(path, fs.ReadText(path) + "\n[Ручная]\nConnect=File=\"C:\\manual\";\n");
+
+        new RollbackService(fs).Rollback(report);
+
+        var directory = Path.GetDirectoryName(path)!;
+        Assert.Contains(fs.EnumerateFiles(directory), f => f.EndsWith(".rollback.bak", StringComparison.OrdinalIgnoreCase));
+    }
 }
 
 /// <summary>Массовое назначение аудитории меняет сразу все выбранные базы.</summary>

@@ -39,6 +39,14 @@ internal sealed class MainForm : Form
     /// <summary>Плитка «всё ли в порядке» под шапкой.</summary>
     private FlowLayoutPanel? healthPanel;
 
+    // Проверки «общий список подключён» и «сколько профилей» читают диск.
+    // updateHealth вызывается на каждое изменение списка (галочка, переименование),
+    // а на терминальном сервере C:\Users может быть на сети — кэшируем на 5 секунд.
+    private DateTime healthDiskCacheAt = DateTime.MinValue;
+    private bool healthLinkedCached;
+    private int healthProfilesCached;
+    private const int HealthCacheSeconds = 5;
+
     public MainForm(ConfigStore store, IEnvironmentInfo environment, string version = "", bool autoApply = false)
     {
         this.store = store;
@@ -569,6 +577,9 @@ internal sealed class MainForm : Form
         }
     }
 
+    /// <summary>Забыть кэш проверок: после применения или отката состояние диска изменилось.</summary>
+    private void invalidateHealthCache() => healthDiskCacheAt = DateTime.MinValue;
+
     private void updateHealth()
     {
         if (healthTiles.Count == 0)
@@ -587,20 +598,41 @@ internal sealed class MainForm : Form
         var commonPath = config.GetCommonListPath(environment);
         var cfgPath = PathUtil.Combine(environment.ProgramData1CStartDirectory, "1CEStart.cfg");
         var hasCommonFile = File.Exists(commonPath);
-        var linked = false;
-        if (File.Exists(cfgPath))
+
+        var cacheFresh = (DateTime.UtcNow - healthDiskCacheAt).TotalSeconds < HealthCacheSeconds;
+        if (!cacheFresh)
         {
+            var linkedNow = false;
+            if (File.Exists(cfgPath))
+            {
+                try
+                {
+                    var cfg = OneCStartConfigFile.Load(RealFileSystem.Instance, cfgPath);
+                    linkedNow = cfg.GetValues(OneCStartConfigFile.CommonInfoBasesKey)
+                        .Any(v => PathUtil.AreEqual(v.Trim(), commonPath));
+                }
+                catch
+                {
+                    linkedNow = false;
+                }
+            }
+
+            healthLinkedCached = linkedNow;
+
             try
             {
-                var cfg = OneCStartConfigFile.Load(RealFileSystem.Instance, cfgPath);
-                linked = cfg.GetValues(OneCStartConfigFile.CommonInfoBasesKey)
-                    .Any(v => PathUtil.AreEqual(v.Trim(), commonPath));
+                healthProfilesCached = new ConfigApplyService(RealFileSystem.Instance, environment)
+                    .DiscoverUserProfiles().Count;
             }
             catch
             {
-                linked = false;
+                healthProfilesCached = 0;
             }
+
+            healthDiskCacheAt = DateTime.UtcNow;
         }
+
+        var linked = healthLinkedCached;
 
         if (!config.ManageCommonFile)
         {
@@ -619,15 +651,7 @@ internal sealed class MainForm : Form
             setTile("common", "подключён", Theme.Success);
         }
 
-        var profiles = 0;
-        try
-        {
-            profiles = new ConfigApplyService(RealFileSystem.Instance, environment).DiscoverUserProfiles().Count;
-        }
-        catch
-        {
-            profiles = 0;
-        }
+        var profiles = healthProfilesCached;
 
         // Сколько профилей реально получают базы: через общий список — все.
         if (config.ManageCommonFile && linked)
@@ -800,6 +824,7 @@ internal sealed class MainForm : Form
             if (!dryRun && report.Success)
             {
                 saveSilently();
+                invalidateHealthCache();
                 log($"Готово. {report.Summary}");
             }
         }
@@ -895,7 +920,18 @@ internal sealed class MainForm : Form
         {
             lastApplyReport = null;
             updateRollbackButton();
+
+            // Применение отменено — значит настройки на компьютере НЕ актуальны.
+            // Без сброса плитка показывала бы «применено 5 минут назад» и вводила
+            // в заблуждение.
+            config.LastAppliedUtc = null;
+            saveSilently();
+            invalidateHealthCache();
         }
+
+        // Плитка показывает состояние диска: после отката общий список мог исчезнуть
+        // или отвязаться от 1CEStart.cfg — без пересчёта она врала бы.
+        updateHealth();
 
         return result;
     }
