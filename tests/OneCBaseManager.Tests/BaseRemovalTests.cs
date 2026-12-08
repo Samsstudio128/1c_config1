@@ -325,3 +325,127 @@ public class BaseRemovalTests
         return count;
     }
 }
+
+/// <summary>
+/// Регрессии, найденные при аудите: потеря данных и срыв обработки профилей.
+/// </summary>
+public class AuditRegressionTests
+{
+    // ── 1. Нестандартное содержимое файла не теряется при круге «чтение → запись» ──
+    [Fact]
+    public void RoundTrip_KeepsUnusualContent()
+    {
+        // Комментарии, «пустые» заголовки [], ключи до первой секции и нестандартные
+        // ключи внутри секций — всё это чужие данные, их нельзя выбрасывать.
+        const string original = """
+            ; комментарий в начале
+            []
+            Common=что-то
+
+            [База]
+            Connect=File="C:\b";
+            ID=11111111-1111-1111-1111-111111111111
+            CustomKey=значение
+            """;
+
+        var text = V8iDocument.Parse(original).Serialize();
+
+        Assert.Contains("; комментарий в начале", text);
+        Assert.Contains("[]", text);
+        Assert.Contains("Common=что-то", text);
+        Assert.Contains("[База]", text);
+        Assert.Contains("CustomKey=значение", text);
+        Assert.Contains("Connect=File=\"C:\\b\";", text);
+    }
+
+    // ── 2. Сбой записи одного профиля не срывает остальные ────────────────────
+    [Fact]
+    public void Apply_OneBlockedProfile_DoesNotStopOthers()
+    {
+        var env = FakeEnvironment.CreateStandard(out var fs);
+        var service = new ConfigApplyService(fs, env);
+
+        var config = new AppConfig
+        {
+            Bases = new List<InfoBaseEntry>
+            {
+                new() { Name = "Бухгалтерия", Mode = ConnectionMode.Server, Server = "srv-1c", ServerBaseName = "buh" },
+            },
+            UpdateUserProfiles = true,
+            ManageCommonFile = true,
+            CreateBackups = false,
+        };
+
+        // Профили: два пользователя. Запись первому падает — второй должен быть обработан.
+        // DiscoverUserProfiles ищет папки в C:\Users, поэтому создаём их напрямую.
+        fs.EnsureDirectory(PathUtil.Combine(env.UsersRoot, "user1"));
+        fs.EnsureDirectory(PathUtil.Combine(env.UsersRoot, "user2"));
+        var first = service.GetUserIBasesPath(PathUtil.Combine(env.UsersRoot, "user1"));
+        fs.FailWritesFor.Add(first);
+
+        var report = service.Apply(config);
+
+        // Ошибка зафиксирована предупреждением, но обработка дошла до второго профиля.
+        Assert.Contains(report.Warnings, w => w.Contains("user1"));
+        var second = service.GetUserIBasesPath(PathUtil.Combine(env.UsersRoot, "user2"));
+        Assert.True(fs.FileExists(second));
+        Assert.Contains("Srvr=", fs.ReadText(second));
+    }
+
+    // ── 3. Пустой список не стирает общий файл без подтверждения ─────────────
+    [Fact]
+    public void Apply_EmptyList_IsBlockedWithoutExplicitConfirmation()
+    {
+        var env = FakeEnvironment.CreateStandard(out var fs);
+        var service = new ConfigApplyService(fs, env);
+        var config = new AppConfig { Bases = new(), ManageCommonFile = true, CreateBackups = false };
+
+        // Сначала общий файл существует (как после прошлого применения).
+        var commonPath = config.GetCommonListPath(env);
+        fs.WriteText(commonPath, "[Бухгалтерия]\nConnect=Srvr=\"srv-1c\";Ref=\"buh\";\n");
+
+        var blocked = service.Apply(config);
+
+        // Отказ с понятным объяснением, а не «нет ни одной включённой базы».
+        Assert.Contains(blocked.Errors, e => e.Contains("удалило бы базы у ВСЕХ"));
+        // Главное: файл не тронут, базы у пользователей остались.
+        Assert.Contains("Бухгалтерия", fs.ReadText(commonPath));
+
+        // С явным подтверждением сервис очищает файл — это осознанное действие.
+        var allowed = new ConfigApplyService(fs, env) { AllowEmptyList = true };
+        var report = allowed.Apply(config);
+        Assert.Empty(report.Errors);
+        Assert.DoesNotContain("Бухгалтерия", fs.ReadText(commonPath));
+    }
+
+    // ── 4. Дедупликация не трогает чужой общий файл в режиме «только дополнять» ──
+    [Fact]
+    public void Apply_DedupeDisabled_WhenCommonFileIsNotManaged()
+    {
+        var env = FakeEnvironment.CreateStandard(out var fs);
+        var service = new ConfigApplyService(fs, env);
+        var config = new AppConfig
+        {
+            Bases = new List<InfoBaseEntry>
+            {
+                new() { Name = "Наша", Mode = ConnectionMode.Server, Server = "srv-1c", ServerBaseName = "buh" },
+            },
+            ManageCommonFile = false,
+            RemoveDuplicateBases = true,
+            UpdateUserProfiles = false,
+            CreateBackups = false,
+        };
+
+        var commonPath = config.GetCommonListPath(env);
+        // Чужая секция с тем же подключением, но другим именем.
+        fs.WriteText(commonPath,
+            "[Чужая]\nConnect=Srvr=\"srv-1c\";Ref=\"buh\";\n\n"
+            + "[Наша]\nConnect=Srvr=\"srv-1c\";Ref=\"buh\";\n");
+
+        service.Apply(config);
+
+        // Обещание режима «только дополняем»: ручные записи сохраняются.
+        Assert.Contains("Чужая", fs.ReadText(commonPath));
+        Assert.Contains("Наша", fs.ReadText(commonPath));
+    }
+}

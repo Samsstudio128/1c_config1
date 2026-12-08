@@ -35,7 +35,7 @@ public class PreflightServiceTests
         Assert.False(report.HasErrors);
 
         // В фейковой ФС нет Program Files\1cv8 — это предупреждение, а не ошибка.
-        var platform = Assert.Single(report.Items.Where(i => i.Title == "Платформа 1С"));
+        var platform = Assert.Single(report.Items, i => i.Title == "Платформа 1С");
         Assert.Equal(CheckSeverity.Warning, platform.Severity);
         Assert.Equal(3, report.ExitCode);
     }

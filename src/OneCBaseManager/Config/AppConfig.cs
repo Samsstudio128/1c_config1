@@ -129,6 +129,11 @@ public sealed class AppConfig
         return config;
     }
 
+    /// <summary>
+    /// Сохраняет конфигурацию атомарно: пишем во временный файл, затем подменяем.
+    /// Прямая запись в config.json при обрыве питания/зависании оставляет обрезанный
+    /// JSON — программа теряет список баз. С подменой файл всегда либо старый, либо новый.
+    /// </summary>
     public void Save(string path)
     {
         Normalize();
@@ -138,7 +143,52 @@ public sealed class AppConfig
             Directory.CreateDirectory(dir);
         }
 
-        File.WriteAllText(path, ToJson(), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        var json = ToJson();
+        var encoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        var temp = path + ".tmp";
+
+        try
+        {
+            File.WriteAllText(temp, json, encoding);
+
+            if (File.Exists(path))
+            {
+                // File.Replace сохраняет атрибуты и работает на NTFS одной операцией.
+                File.Replace(temp, path, destinationBackupFileName: null, ignoreMetadataErrors: true);
+            }
+            else
+            {
+                File.Move(temp, path);
+            }
+        }
+        catch (Exception) when (File.Exists(temp))
+        {
+            // Запасной путь (сетевой диск, файловая система без Replace):
+            // пробуем обычную запись, иначе оставляем как есть и сообщаем наверх.
+            try
+            {
+                File.Copy(temp, path, overwrite: true);
+                File.Delete(temp);
+            }
+            catch
+            {
+                throw;
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(temp))
+                {
+                    File.Delete(temp);
+                }
+            }
+            catch
+            {
+                // Временный файл удалится при следующем сохранении.
+            }
+        }
     }
 
     /// <summary>Приводит данные к аккуратному виду после ручного редактирования JSON.</summary>

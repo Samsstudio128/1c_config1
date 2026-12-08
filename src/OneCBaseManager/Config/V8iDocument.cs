@@ -134,6 +134,16 @@ public sealed class V8iDocument
             var name = section.Name;
             if (name.Length == 0)
             {
+                // Пустое имя секции потерять нельзя: в файле пользователя могли быть
+                // строки «[]» с ключами. Пропуск секции целиком = молчаливая потеря данных.
+                // Пишем как есть — 1С такой файл читает, а данные сохраняются.
+                sb.Append("[]\n");
+                foreach (var line in section.RawLines)
+                {
+                    sb.Append(line).Append('\n');
+                }
+
+                sb.Append('\n', Math.Max(1, section.TrailingBlankLines));
                 continue;
             }
 
@@ -214,9 +224,20 @@ public sealed class V8iDocument
             }
             else
             {
-                desiredEntry = desired.FirstOrDefault(d =>
-                    (d.Id != Guid.Empty && d.Id == entry.Id)
-                    || string.Equals(NormalizeConnect(d.BuildConnect()), NormalizeConnect(entry.BuildConnect()), StringComparison.OrdinalIgnoreCase));
+                // Совпадение по ID или подключению — это ТА ЖЕ база под другим именем:
+                // приводим её к имени из конфигурации (переименование в UI).
+                // Но в режиме «только дополнять» переименовывать ЧУЖУЮ секцию нельзя:
+                // пользователь мог назвать свою базу иначе, и это его выбор.
+                // Ищем только записи, которые принадлежат конфигурации (по ID).
+                desiredEntry = desired.FirstOrDefault(d => d.Id != Guid.Empty && d.Id == entry.Id);
+
+                if (desiredEntry is null && !keepForeignSections)
+                {
+                    desiredEntry = desired.FirstOrDefault(d => string.Equals(
+                        NormalizeConnect(d.BuildConnect()),
+                        NormalizeConnect(entry.BuildConnect()),
+                        StringComparison.OrdinalIgnoreCase));
+                }
             }
 
             if (desiredEntry is null || matchedSections.Contains(section))
@@ -557,7 +578,14 @@ public sealed class V8iSection
         }
     }
 
-    public void AddLine(string key, string value) => pairs.Add((key, value));
+    public void AddLine(string key, string value)
+    {
+        pairs.Add((key, value));
+
+        // Без этого RawLines остаётся пустым после Parse(), и Serialize() запишет
+        // только Connect — молча стирая ID, Folder и прочие ключи пользователя.
+        RebuildRawLines();
+    }
 
     public bool TryGetLine(string key, out string value)
     {
