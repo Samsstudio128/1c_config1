@@ -11,7 +11,7 @@ internal sealed class SettingsForm : Form
     private readonly AppConfig config;
     private readonly IEnvironmentInfo environment;
     private readonly TextBox fileNameBox = Ui.TextBox();
-    private readonly CheckBox usersCheck = Ui.CheckBox("Дописывать базы в личные списки пользователей (ibases.v8i)", true);
+    private readonly CheckBox usersCheck = Ui.CheckBox("Прописывать общий список в личные настройки пользователей", true);
     private readonly CheckBox manageCheck = Ui.CheckBox("Общий список управляется программой (лишние базы удаляются)", true);
     private readonly CheckBox backupCheck = Ui.CheckBox("Создавать резервные копии перед изменениями (file.bak)", true);
     private readonly CheckBox dedupeCheck = Ui.CheckBox("Удалять дубли баз (одинаковое подключение или имя)", true);
@@ -72,7 +72,7 @@ internal sealed class SettingsForm : Form
         layout.Controls.Add(Ui.Hint("Если выключить: базы из общего файла только добавляются, но не удаляются. Ручные записи сохранятся."));
         layout.Controls.Add(new Label { Height = 8 });
         layout.Controls.Add(usersCheck);
-        layout.Controls.Add(Ui.Hint("Полезно, если часть пользователей работает не через общий каталог ProgramData (перенаправленные профили, терминалы)."));
+        layout.Controls.Add(Ui.Hint("Добавляет ссылку на общий список в личный 1CEStart.cfg — нужно для терминалов и перенаправленных профилей. Сами базы в личный ibases.v8i не дублируются, иначе в окне 1С было бы две одинаковые строки."));
         layout.Controls.Add(new Label { Height = 8 });
         layout.Controls.Add(backupCheck);
         layout.Controls.Add(dedupeCheck);

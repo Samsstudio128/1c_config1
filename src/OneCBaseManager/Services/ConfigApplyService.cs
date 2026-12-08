@@ -362,18 +362,27 @@ public sealed class ConfigApplyService
         var profileName = PathUtil.GetFileName(profile);
 
         // Базы, которые должен видеть ИМЕННО этот пользователь:
-        //  — «всем» и «только новым» видны и так через общий список, в личный файл их не дублируем
-        //    (кроме случая, когда общая опция UpdateUserProfiles включена — тогда дописываем все);
+        //  — «всем» и «только новым» видны через общий список (CommonInfoBases в
+        //    общем и личном 1CEStart.cfg) — в личный ibases.v8i их НЕ дублируем;
         //  — персональные базы — только тем, кто отмечен в карточке базы.
+        //
+        // Раньше при UpdateUserProfiles=true в личный список дописывались ВСЕ базы,
+        // включая общие. У каждого пользователя получались две одинаковые строки
+        // в окне запуска 1С: одна из общего списка, вторая из личного.
         var personal = config.Bases
             .Where(b => b.Enabled && b.Audience == BaseAudience.SelectedUsers && b.IsVisibleFor(profileName))
             .ToList();
 
         var toMerge = new List<Models.InfoBaseEntry>();
-        if (config.UpdateUserProfiles)
+
+        // Если общий список не используется (выключено управление общим файлом),
+        // общих баз у пользователя иначе не будет — их нужно писать в личный список.
+        if (config.ManageCommonFile)
         {
-            // Прежнее поведение: дополняем личный список всеми базами конфигурации,
-            // но персональные базы — только «своим» пользователям.
+            toMerge.AddRange(personal);
+        }
+        else if (config.UpdateUserProfiles)
+        {
             toMerge.AddRange(config.Bases.Where(b => b.Enabled && b.IsVisibleFor(profileName)));
         }
         else
@@ -395,12 +404,26 @@ public sealed class ConfigApplyService
             .Where(b => b.Enabled && !b.IsVisibleFor(profileName))
             .ToList();
 
-        if (notForProfile.Count > 0)
+        var toRemove = new List<Models.InfoBaseEntry>(notForProfile);
+
+        // Устаревшие копии общих баз. Версии до исправления дописывали базы «для всех»
+        // и в личный ibases.v8i — у пользователя в окне запуска 1С было две одинаковые
+        // строки. Теперь общие базы в личный список не пишутся, а уже созданные копии
+        // надо убрать, иначе дубли останутся у всех, кто обновит программу.
+        if (config.ManageCommonFile)
         {
-            var removed = doc.RemoveManagedEntries(notForProfile);
+            toRemove.AddRange(config.Bases.Where(b => b.Enabled && b.IsCommon));
+        }
+
+        if (toRemove.Count > 0)
+        {
+            var removed = doc.RemoveManagedEntries(toRemove);
             foreach (var name in removed.Removed)
             {
-                merge.Removed.Add(name);
+                if (!merge.Removed.Contains(name, StringComparer.OrdinalIgnoreCase))
+                {
+                    merge.Removed.Add(name);
+                }
             }
         }
 

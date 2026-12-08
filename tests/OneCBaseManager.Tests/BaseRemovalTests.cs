@@ -369,7 +369,17 @@ public class AuditRegressionTests
         {
             Bases = new List<InfoBaseEntry>
             {
-                new() { Name = "Бухгалтерия", Mode = ConnectionMode.Server, Server = "srv-1c", ServerBaseName = "buh" },
+                // Персональная база: именно она пишется в личные ibases.v8i,
+                // поэтому сбой записи воспроизводится на конкретном профиле.
+                new()
+                {
+                    Name = "Бухгалтерия",
+                    Mode = ConnectionMode.Server,
+                    Server = "srv-1c",
+                    ServerBaseName = "buh",
+                    Audience = BaseAudience.SelectedUsers,
+                    Users = new List<string> { "user1", "user2" },
+                },
             },
             UpdateUserProfiles = true,
             ManageCommonFile = true,
@@ -447,5 +457,46 @@ public class AuditRegressionTests
         // Обещание режима «только дополняем»: ручные записи сохраняются.
         Assert.Contains("Чужая", fs.ReadText(commonPath));
         Assert.Contains("Наша", fs.ReadText(commonPath));
+    }
+
+    // ── 5. Копия общей базы в личном списке удаляется (иначе дубль в окне 1С) ──
+    [Fact]
+    public void Apply_RemovesStaleCopyOfCommonBaseFromPersonalList()
+    {
+        var env = FakeEnvironment.CreateStandard(out var fs);
+        var service = new ConfigApplyService(fs, env);
+
+        var config = new AppConfig
+        {
+            Bases = new List<InfoBaseEntry>
+            {
+                new() { Name = "Бухгалтерия", Mode = ConnectionMode.Server, Server = "srv-1c", ServerBaseName = "buh" },
+            },
+            ManageCommonFile = true,
+            UpdateUserProfiles = true,
+            CreateBackups = false,
+        };
+
+        // Так выглядел личный список после работы старой версии: общая база
+        // была скопирована ещё и сюда, плюс своя ручная база пользователя.
+        var userV8i = service.GetUserIBasesPath(PathUtil.Combine(env.UsersRoot, "user"));
+        fs.WriteText(userV8i, """
+            [Бухгалтерия]
+            Connect=Srvr="srv-1c";Ref="buh";
+            ID=11111111-1111-1111-1111-111111111111
+
+            [Моя личная]
+            Connect=File="C:\personal";
+            """);
+
+        service.Apply(config);
+
+        var text = fs.ReadText(userV8i);
+
+        // Дубль общей базы убран...
+        Assert.DoesNotContain("[Бухгалтерия]", text);
+        // ...а ручная база пользователя осталась нетронутой.
+        Assert.Contains("[Моя личная]", text);
+        Assert.Contains("C:\\personal", text);
     }
 }

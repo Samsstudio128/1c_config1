@@ -62,16 +62,19 @@ public class ConfigApplyServiceTests
 
         var adminList = Path.Combine(env.CurrentUserProfile, @"AppData\Roaming\1C\1CEStart\ibases.v8i");
         var userList = @"C:\Users\user\AppData\Roaming\1C\1CEStart\ibases.v8i";
-        Assert.True(fs.FileExists(adminList));
-        Assert.True(fs.FileExists(userList));
-        Assert.Contains("[Бухгалтерия]", fs.ReadText(adminList));
-        Assert.Contains("[Бухгалтерия]", fs.ReadText(userList));
+        var commonList = Path.Combine(env.DataDirectory, "1c-lists", "1CBaseManager.v8i");
+        // Общий список подключается каждому профилю, но сама база в личный
+        // ibases.v8i не дублируется — иначе в окне 1С было бы две строки.
+        Assert.Contains("Srvr=\"srv-1c\";Ref=\"buh\";", fs.ReadText(commonList));
+        Assert.False(fs.FileExists(userList) && fs.ReadText(userList).Contains("[Бухгалтерия]"));
+        Assert.False(fs.FileExists(adminList) && fs.ReadText(adminList).Contains("[Бухгалтерия]"));
 
         var userCfg = @"C:\Users\user\AppData\Roaming\1C\1CEStart\1CEStart.cfg";
         Assert.True(fs.FileExists(userCfg));
 
-        // По одному изменению на общий список, машину, два профиля по 2 файла
-        Assert.Equal(6, report.Changes.Count);
+        // Общий список + машина + личный 1CEStart.cfg для каждого из двух профилей.
+        // Личные ibases.v8i не пишутся: общая база в них больше не дублируется.
+        Assert.Equal(4, report.Changes.Count);
     }
 
     [Fact]
@@ -119,8 +122,12 @@ public class ConfigApplyServiceTests
 
         Assert.True(report.Success, string.Join("\n", report.Errors));
         var text = fs.ReadText(userList);
+
+        // Ручная база пользователя сохраняется...
         Assert.Contains("[Личная база]", text);
-        Assert.Contains("[Бухгалтерия]", text);
+        // ...а общая «Бухгалтерия» в личный список не дублируется: она приходит
+        // из общего списка, иначе в окне 1С было бы две одинаковые строки.
+        Assert.DoesNotContain("[Бухгалтерия]", text);
     }
 
     [Fact]
@@ -219,9 +226,14 @@ public class ConfigApplyServiceTests
         var report = service.Apply(ConfigWith(ServerBase()));
 
         Assert.True(report.Success);
-        var list = @"C:\Users\novikov\AppData\Roaming\1C\1CEStart\ibases.v8i";
-        Assert.True(fs.FileExists(list));
-        Assert.Contains("[Бухгалтерия]", fs.ReadText(list));
+
+        // Новый пользователь получает общую базу через общий список: программа
+        // прописывает ему в личный 1CEStart.cfg ссылку CommonInfoBases.
+        // Копия в ibases.v8i не нужна — иначе в окне 1С было бы две строки.
+        var cfg = @"C:\Users\novikov\AppData\Roaming\1C\1CEStart\1CEStart.cfg";
+        Assert.True(fs.FileExists(cfg));
+        Assert.Contains("CommonInfoBases=", fs.ReadText(cfg));
+        Assert.Contains("1CBaseManager.v8i", fs.ReadText(cfg));
     }
 
     [Fact]
