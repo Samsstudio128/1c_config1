@@ -317,10 +317,18 @@ internal sealed class ApplyResultForm : Form
         }
         else
         {
+            // Честно сообщаем, если что-то не откатилось: «пропущен» — это не ошибка,
+            // но и не «всё вернулось». Молчаливое «готово» привело бы к неверным выводам.
+            var skipped = result.Skipped.Count > 0
+                ? "\nНе тронуто файлов: " + result.Skipped.Count
+                  + " (подробности в журнале)."
+                : string.Empty;
+
             MessageBox.Show(this,
                 $"Откат выполнен: {result.Summary}.\n"
                 + (result.Removed.Count > 0 ? $"Удалено созданных файлов: {result.Removed.Count}.\n" : string.Empty)
-                + "Программа вернулась к настройкам до применения.",
+                + skipped
+                + "\nПрограмма вернулась к настройкам до применения.",
                 "Отмена применения", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
