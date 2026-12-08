@@ -47,9 +47,18 @@ internal sealed class BottomBarLayout
 
             status.Width = width;
 
+            // Высота строки кнопок зависит от числа рядов после переноса
+            // (8 кнопок на узком окне занимают две строки). Без этого второй
+            // ряд обрезался, и кнопки выглядели наложенными друг на друга.
+            var actionsHeight = Math.Max(44, actions.PreferredSize.Height);
+            if (Math.Abs(actions.Height - actionsHeight) > 1)
+            {
+                actions.Height = actionsHeight;
+            }
+
             // После переноса кнопок строк может стать больше — подгоняем высоту панели,
             // чтобы нижний ряд не обрезался и не отнимал лишнее место у списка баз.
-            var needed = actions.PreferredSize.Height + status.Height
+            var needed = actions.Height + status.Height
                          + bar.Padding.Vertical
                          + actions.Margin.Vertical
                          + status.Margin.Vertical;

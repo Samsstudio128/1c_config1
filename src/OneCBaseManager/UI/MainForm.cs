@@ -174,13 +174,13 @@ internal sealed class MainForm : Form
 
         // WrapContents переносит кнопки только при ОГРАНИЧЕННОЙ ширине, поэтому ширину
         // задаёт bottom.Resize, а высоту считает AutoSize.
-        // Высота — только AutoSize: при WrapContents количество строк меняется
-        // (добавилась «Отменить применение»), и фиксированные 44 px обрезали
-        // второй ряд, из-за чего кнопки налезали друг на друга на узких окнах.
+        // AutoSize НЕ включаем: с ним FlowLayoutPanel растягивается под все кнопки
+        // в одну строку и не переносит их, из-за чего на узком окне «Применить»
+        // наезжает на «Отменить». Ширину задаёт BottomBarLayout, высоту он тоже
+        // пересчитывает по числу получившихся строк (второй ряд больше не обрезается).
         var actions = new FlowLayoutPanel
         {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            AutoSize = false,
             WrapContents = true,
             FlowDirection = FlowDirection.LeftToRight,
             Margin = new Padding(0),
@@ -210,6 +210,12 @@ internal sealed class MainForm : Form
         bottom.Resize += (_, _) => bottomHelper?.Apply();
         // Первая раскладка — после того как форма получила настоящую ширину.
         Shown += (_, _) => bottomHelper?.Apply();
+
+        // Ширина нижней панели меняется вместе с формой, но Resize самой панели
+        // не всегда приходит при первичной раскладке (например, в тестах, где форма
+        // не показывается). Пересчитываем и на Layout формы: Apply защищён флагом,
+        // поэтому рекурсии нет.
+        Layout += (_, _) => bottomHelper?.Apply();
         Controls.Add(bottom);
 
         // Основная область: список + журнал
