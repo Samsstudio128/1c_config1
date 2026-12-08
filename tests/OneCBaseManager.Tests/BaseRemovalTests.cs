@@ -558,7 +558,7 @@ public class AuditRound2Tests
 
         // Записываем через документ и читаем обратно — как при реальном применении.
         var doc = new V8iDocument();
-        doc.Sections.Add(V8iDocument.FromEntry(entry));
+        doc.Sections.Add(V8iSection.FromEntry(entry));
         var text = doc.Serialize();
         Assert.Contains("Port=\"1640\"", text);
 
@@ -610,7 +610,7 @@ public class AuditRound2Tests
         new ConfigApplyService(fs, env).Apply(config);
 
         // Копий нет: пользователь выключил их осознанно.
-        Assert.Empty(fs.EnumerateFiles(env.DataDirectory).Where(f => f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)));
+        Assert.DoesNotContain(fs.EnumerateFiles(env.DataDirectory), f => f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase));
 
         // С включённой настройкой копия появляется.
         var withBackups = new AppConfig
@@ -622,6 +622,6 @@ public class AuditRound2Tests
         };
 
         new ConfigApplyService(fs, env).Apply(withBackups);
-        Assert.NotEmpty(fs.EnumerateFiles(env.DataDirectory).Where(f => f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)));
+        Assert.Contains(fs.EnumerateFiles(env.DataDirectory), f => f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase));
     }
 }
