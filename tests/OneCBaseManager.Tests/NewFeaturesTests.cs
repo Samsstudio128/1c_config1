@@ -380,6 +380,8 @@ public class AuditV161Tests
         report.Changes.Add(new FileChange
         {
             Path = @"C:\Data\1c-lists\ibases.v8i",
+            Role = ConfigFileRole.CommonList,
+            Change = "общий список баз",
             Before = "[A]\n",
             After = "[B]\n",
             ExistedBefore = true,
@@ -387,6 +389,8 @@ public class AuditV161Tests
         report.Changes.Add(new FileChange
         {
             Path = @"C:\ProgramData\1C\1CEStart\1CEStart.cfg",
+            Role = ConfigFileRole.Machine1CEStartCfg,
+            Change = "подключён общий список баз",
             Before = null,
             After = "CommonInfoBases=x\n",
             ExistedBefore = true,
@@ -394,6 +398,8 @@ public class AuditV161Tests
         report.Changes.Add(new FileChange
         {
             Path = @"C:\Users\user\AppData\Roaming\1C\1CEStart\ibases.v8i",
+            Role = ConfigFileRole.UserIBases,
+            Change = "личный список баз",
             Before = string.Empty,
             After = "[A]\n",
             ExistedBefore = false,
