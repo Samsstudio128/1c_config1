@@ -610,7 +610,8 @@ public class AuditRound2Tests
         new ConfigApplyService(fs, env).Apply(config);
 
         // Копий нет: пользователь выключил их осознанно.
-        Assert.DoesNotContain(fs.EnumerateFiles(env.DataDirectory), f => f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase));
+        var listsDirectory = Path.Combine(env.DataDirectory, "1c-lists");
+        Assert.DoesNotContain(fs.EnumerateFiles(listsDirectory), f => f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase));
 
         // С включённой настройкой копия появляется. Меняем состав списка, иначе
         // программа ничего не перезаписывает и бэкап (правильно) не создаётся.
@@ -627,6 +628,6 @@ public class AuditRound2Tests
         };
 
         new ConfigApplyService(fs, env).Apply(withBackups);
-        Assert.Contains(fs.EnumerateFiles(env.DataDirectory), f => f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(fs.EnumerateFiles(listsDirectory), f => f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase));
     }
 }
