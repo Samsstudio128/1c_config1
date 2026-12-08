@@ -43,10 +43,44 @@ public sealed class RollbackService
     /// </summary>
     private readonly Action<string>? beforeWrite;
 
-    public RollbackService(IFileSystem? fileSystem = null, Action<string>? beforeWrite = null)
+    /// <summary>
+    /// Делать .bak перед перезаписью: откат тоже меняет файлы, и ручные правки,
+    /// сделанные после применения, иначе пропали бы безвозвратно.
+    /// </summary>
+    private readonly bool createBackups;
+
+    public RollbackService(IFileSystem? fileSystem = null, Action<string>? beforeWrite = null, bool createBackups = true)
     {
         this.fileSystem = fileSystem ?? RealFileSystem.Instance;
         this.beforeWrite = beforeWrite;
+        this.createBackups = createBackups;
+    }
+
+    /// <summary>Копия файла перед откатом: имя с меткой времени, рядом с оригиналом.</summary>
+    private void backup(string path)
+    {
+        beforeWrite?.Invoke(path);
+
+        if (!createBackups || !fileSystem.FileExists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            var copy = $"{path}.{DateTime.Now:yyyyMMdd-HHmmss}.rollback.bak";
+            var counter = 1;
+            while (fileSystem.FileExists(copy))
+            {
+                copy = $"{path}.{DateTime.Now:yyyyMMdd-HHmmss}-{counter++}.rollback.bak";
+            }
+
+            fileSystem.CopyFile(path, copy, overwrite: false);
+        }
+        catch
+        {
+            // Бэкап не критичен: откат должен выполниться в любом случае.
+        }
     }
 
     /// <summary>
@@ -80,20 +114,34 @@ public sealed class RollbackService
 
     private void RestoreOne(FileChange change, RollbackReport result)
     {
-        // Файла до применения не было — значит его создало применение, удаляем.
+        // Файла до применения не было — его создало применение. Удаляем, но ТОЛЬКО
+        // если содержимое всё ещё совпадает с тем, что записала программа.
+        // Иначе после применения в файл писали вручную (или другая программа),
+        // и удаление стёрло бы чужие данные.
         if (!change.ExistedBefore)
         {
-            if (fileSystem.FileExists(change.Path))
-            {
-                beforeWrite?.Invoke(change.Path);
-                fileSystem.DeleteFile(change.Path);
-                result.Removed.Add(change.Path);
-            }
-            else
+            if (!fileSystem.FileExists(change.Path))
             {
                 result.Skipped.Add($"{change.Path}: уже отсутствует");
+                return;
             }
 
+            var createdBytes = fileSystem.ReadAllBytes(change.Path);
+            var createdText = TextFileFormat.ReadText(createdBytes);
+            if (change.After is not null
+                && !string.Equals(
+                    TextFileFormat.NormalizeNewLines(createdText),
+                    TextFileFormat.NormalizeNewLines(change.After),
+                    StringComparison.Ordinal))
+            {
+                result.Skipped.Add(
+                    $"{change.Path}: файл изменён после применения — оставлен, чтобы не потерять данные");
+                return;
+            }
+
+            backup(change.Path);
+            fileSystem.DeleteFile(change.Path);
+            result.Removed.Add(change.Path);
             return;
         }
 
@@ -105,22 +153,24 @@ public sealed class RollbackService
 
         if (!fileSystem.FileExists(change.Path))
         {
-            // Файл кто-то удалил после применения — восстанавливаем прежнее содержимое.
+            // Файл кто-то удалил после применения — восстанавливаем прежнее содержимое
+            // в ТОЙ ЖЕ кодировке, что была до применения. Угадывать нельзя:
+            // 1CEStart.cfg в UTF-8 1С не прочитает, и базы у пользователей пропадут.
             beforeWrite?.Invoke(change.Path);
-            fileSystem.WriteAllBytes(change.Path, TextFileFormat.Encode(change.Before, TextEncodingKind.Utf8Bom));
+            fileSystem.WriteAllBytes(change.Path, TextFileFormat.Encode(change.Before, change.Encoding));
             result.Restored.Add(change.Path);
             return;
         }
 
         var currentBytes = fileSystem.ReadAllBytes(change.Path);
         var currentText = TextFileFormat.ReadText(currentBytes);
-        if (string.Equals(currentText, change.Before, StringComparison.Ordinal))
+        if (string.Equals(TextFileFormat.NormalizeNewLines(currentText), TextFileFormat.NormalizeNewLines(change.Before), StringComparison.Ordinal))
         {
             result.Skipped.Add($"{change.Path}: уже в исходном состоянии");
             return;
         }
 
-        beforeWrite?.Invoke(change.Path);
+        backup(change.Path);
 
         // Кодировку сохраняем ту же, что была: 1CEStart.cfg обычно в UTF-16,
         // и запись UTF-8 сделала бы файл нечитаемым для 1С.

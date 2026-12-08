@@ -895,7 +895,17 @@ internal sealed class MainForm : Form
         {
             lastApplyReport = null;
             updateRollbackButton();
+
+            // Применение отменено — значит настройки на компьютере НЕ актуальны.
+            // Без сброса плитка показывала бы «применено 5 минут назад» и вводила
+            // в заблуждение.
+            config.LastAppliedUtc = null;
+            saveSilently();
         }
+
+        // Плитка показывает состояние диска: после отката общий список мог исчезнуть
+        // или отвязаться от 1CEStart.cfg — без пересчёта она врала бы.
+        updateHealth();
 
         return result;
     }
