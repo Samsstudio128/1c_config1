@@ -612,10 +612,15 @@ public class AuditRound2Tests
         // Копий нет: пользователь выключил их осознанно.
         Assert.DoesNotContain(fs.EnumerateFiles(env.DataDirectory), f => f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase));
 
-        // С включённой настройкой копия появляется.
+        // С включённой настройкой копия появляется. Меняем состав списка, иначе
+        // программа ничего не перезаписывает и бэкап (правильно) не создаётся.
         var withBackups = new AppConfig
         {
-            Bases = new List<InfoBaseEntry> { entry },
+            Bases = new List<InfoBaseEntry>
+            {
+                entry,
+                new() { Name = "Зарплата", Mode = ConnectionMode.Server, Server = "srv-1c", ServerBaseName = "zp" },
+            },
             ManageCommonFile = true,
             UpdateUserProfiles = false,
             CreateBackups = true,
